@@ -84,10 +84,10 @@ async function callWithTokenFallback<T>(config: VkConfig, call: (token: string) 
 // Ссылка-вложение даёт карточку страницы под текстом. Если VK её не принял, пост идёт без неё.
 async function postWithLink(config: VkConfig, text: string, linkUrl: string) {
   try {
-    return await vkWallPost(config.groupToken, config.apiVersion, config.groupId, text, linkUrl);
+    return await vkWallPost(config.groupToken, config.apiVersion, config.groupId, text, linkUrl, config.userToken);
   } catch (error) {
     if (!isVkApiError(error)) throw error;
-    return vkWallPost(config.groupToken, config.apiVersion, config.groupId, text);
+    return vkWallPost(config.groupToken, config.apiVersion, config.groupId, text, undefined, config.userToken);
   }
 }
 
@@ -180,7 +180,7 @@ async function runResultsStep({ now, dryRun, siteUrl, config }: RunOptions): Pro
         });
       }
 
-      const sent = await vkWallPost(config.groupToken, config.apiVersion, config.groupId, text, attachment);
+      const sent = await vkWallPost(config.groupToken, config.apiVersion, config.groupId, text, attachment, config.userToken);
       if (!sent?.post_id) throw new Error("VK wall.post вернул ответ без post_id");
       await prisma.vkEventPost.update({
         where: { eventId: event.id },

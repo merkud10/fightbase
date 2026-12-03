@@ -563,28 +563,39 @@ export async function vkWallPost(
   apiVersion: string,
   groupId: string,
   message: string,
-  attachments?: string
+  attachments?: string,
+  fallbackToken?: string
 ) {
   const gid = String(groupId).replace(/^-+/, "");
-  const params = new URLSearchParams();
-  params.set("access_token", token);
-  params.set("v", apiVersion);
-  params.set("owner_id", `-${gid}`);
-  params.set("from_group", "1");
-  params.set("message", message);
-  if (attachments) {
-    params.set("attachments", attachments);
+  const send = async (accessToken: string) => {
+    const params = new URLSearchParams();
+    params.set("access_token", accessToken);
+    params.set("v", apiVersion);
+    params.set("owner_id", `-${gid}`);
+    params.set("from_group", "1");
+    params.set("message", message);
+    if (attachments) {
+      params.set("attachments", attachments);
+    }
+
+    const response = await fetch("https://api.vk.com/method/wall.post", {
+      method: "POST",
+      headers: {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      body: params.toString()
+    });
+
+    return (await response.json()) as { response?: { post_id?: number }; error?: VkErrorBody };
+  };
+
+  let json = await send(token);
+  // С 02.12.2026 VK отвечает ошибкой 5 на wall.post ключом сообщества, хотя сам ключ жив.
+  // Ответ с ошибкой значит, что пост не создан, поэтому повтор ключом администратора
+  // (from_group=1, пост всё равно выходит от имени сообщества) не даёт дубля.
+  if (json.error && fallbackToken && fallbackToken !== token) {
+    json = await send(fallbackToken);
   }
-
-  const response = await fetch("https://api.vk.com/method/wall.post", {
-    method: "POST",
-    headers: {
-      "content-type": "application/x-www-form-urlencoded"
-    },
-    body: params.toString()
-  });
-
-  const json = (await response.json()) as { response?: { post_id?: number }; error?: VkErrorBody };
 
   if (json.error) {
     throw new Error(formatVkApiError("wall.post", json.error));
@@ -881,7 +892,7 @@ export async function publishArticleToVk(articleId: string) {
 
   try {
     const attachment = await vkUploadWallPhotoFromUrl(userToken!, apiVersion, groupId, coverUrl);
-    await vkWallPost(groupToken, apiVersion, groupId, vkMessage, attachment);
+    await vkWallPost(groupToken, apiVersion, groupId, vkMessage, attachment, userToken);
 
     return article;
   } catch (error) {
