@@ -114,3 +114,39 @@ test("normalizeEventLabel strips punctuation and case", () => {
     normalizeEventLabel("ufc 330 makhachev vs machado garry")
   );
 });
+
+const { stableEventSlug } = require("../scripts/espn-event-utils.js");
+
+test("stableEventSlug keeps only the number for numbered events", () => {
+  assert.equal(stableEventSlug("UFC 335: Oliveira vs. Lopes", new Date("2026-12-13T00:00:00Z")), "ufc-335");
+  assert.equal(stableEventSlug("UFC 336", new Date("2027-01-24T00:00:00Z")), "ufc-336");
+});
+
+test("stableEventSlug does not change when the main event is replaced", () => {
+  const date = new Date("2026-12-05T00:00:00Z");
+  const before = stableEventSlug("UFC Fight Night: Adesanya vs. Magomedov", date);
+  const after = stableEventSlug("UFC Fight Night: Adesanya vs. Kopylov", date);
+
+  assert.equal(before, "ufc-fight-night-2026-12-05");
+  assert.equal(after, before);
+});
+
+test("stableEventSlug tells apart fight nights that share a generic label", () => {
+  assert.notEqual(
+    stableEventSlug("UFC Fight Night", new Date("2027-01-10T00:00:00Z")),
+    stableEventSlug("UFC Fight Night", new Date("2027-01-17T00:00:00Z"))
+  );
+});
+
+test("stableEventSlug drops fighter names written without a colon", () => {
+  assert.equal(
+    stableEventSlug("UFC Fight Night Adesanya vs Kopylov", new Date("2026-12-05T00:00:00Z")),
+    "ufc-fight-night-2026-12-05"
+  );
+  assert.equal(stableEventSlug("UFC 335 Oliveira vs Lopes", new Date("2026-12-13T00:00:00Z")), "ufc-335");
+});
+
+test("stableEventSlug falls back to the full label when the series or date is unknown", () => {
+  assert.equal(stableEventSlug("Adesanya vs. Kopylov", new Date("2026-12-05T00:00:00Z")), "adesanya-vs-kopylov");
+  assert.equal(stableEventSlug("UFC Fight Night: Adesanya vs. Kopylov", null), "ufc-fight-night-adesanya-vs-kopylov");
+});

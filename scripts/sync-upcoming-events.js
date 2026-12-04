@@ -3,7 +3,13 @@
 const { PrismaClient } = require("@prisma/client");
 
 const { parseArgs } = require("./fighter-import-utils");
-const { deriveCardTimes, matchEspnEvent, normalizeEventDate } = require("./espn-event-utils");
+const {
+  deriveCardTimes,
+  matchEspnEvent,
+  normalizeEventDate,
+  slugFromLabel,
+  stableEventSlug
+} = require("./espn-event-utils");
 
 const prisma = new PrismaClient();
 
@@ -55,15 +61,6 @@ const locationTranslations = new Map([
   ["Germany", "Германия"],
   ["Saudi Arabia", "Саудовская Аравия"]
 ]);
-
-function slugFromLabel(label) {
-  return label
-    .toLowerCase()
-    .replace(/['']/g, "")
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 120);
-}
 
 function formatRussianDate(date) {
   return new Intl.DateTimeFormat("ru-RU", {
@@ -205,21 +202,22 @@ async function main() {
   console.log("Fetching upcoming events from ESPN API...");
   const entries = await fetchUpcomingEntries();
 
-  const filtered = entries
-    .filter((entry) => !eventSlug || slugFromLabel(entry.label) === eventSlug)
-    .slice(0, limit ?? undefined);
+  console.log(`UFC: found ${entries.length} upcoming events`);
 
-  console.log(`UFC: found ${filtered.length} upcoming events`);
+  let processed = 0;
 
-  for (const entry of filtered) {
+  for (const entry of entries) {
+    if (limit && processed >= limit) {
+      break;
+    }
+
     try {
-      const slug = slugFromLabel(entry.label);
-      const { venue, city, cardTimes } = await fetchEventDetails(entry);
-      const eventDate = normalizeEventDate(entry.date, cardTimes.mainCardAt);
+      // Слаг по полной метке ESPN нужен только чтобы найти турнир, заведённый
+      // по старой схеме. Адрес существующего турнира не меняется никогда:
+      // при замене главного боя обновляется название, а не слаг.
+      const labelSlug = slugFromLabel(entry.label);
 
-      const existing = await prisma.event.findUnique({ where: { slug } });
-
-      let matchedEvent = existing || null;
+      let matchedEvent = await prisma.event.findUnique({ where: { slug: labelSlug } });
 
       if (!matchedEvent) {
         const dayStart = new Date(entry.date);
@@ -237,6 +235,20 @@ async function main() {
         });
       }
 
+      // --event принимает и адрес турнира в базе, и слаг по метке ESPN.
+      if (eventSlug && eventSlug !== labelSlug && eventSlug !== matchedEvent?.slug) {
+        continue;
+      }
+      processed += 1;
+
+      const { venue, city, cardTimes } = await fetchEventDetails(entry);
+      const eventDate = normalizeEventDate(entry.date, cardTimes.mainCardAt);
+      const newSlug = stableEventSlug(entry.label, eventDate);
+
+      if (!matchedEvent) {
+        matchedEvent = await prisma.event.findUnique({ where: { slug: newSlug } });
+      }
+
       if (matchedEvent && matchedEvent.status === "completed") {
         skipped += 1;
         console.log(`[skipped] ${matchedEvent.slug}: already completed`);
@@ -244,7 +256,6 @@ async function main() {
       }
 
       const data = {
-        slug,
         name: entry.label,
         date: eventDate,
         city,
@@ -261,24 +272,16 @@ async function main() {
       if (matchedEvent) {
         await prisma.event.update({ where: { id: matchedEvent.id }, data });
         updated += 1;
-        const oldSlug = matchedEvent.slug !== slug ? ` ${matchedEvent.slug} ->` : "";
-        if (matchedEvent.slug !== slug) {
-          // Старый адрес уже мог попасть в выдачу: оставляем алиас для 308-редиректа.
-          await prisma.eventSlugAlias.upsert({
-            where: { slug: matchedEvent.slug },
-            create: { slug: matchedEvent.slug, eventId: matchedEvent.id },
-            update: { eventId: matchedEvent.id }
-          });
-          // Алиас, совпадающий с новым слагом, больше не нужен.
-          await prisma.eventSlugAlias.deleteMany({ where: { slug } });
-        }
-        console.log(`[updated]${oldSlug} ${slug}`);
+        const renamed = matchedEvent.name !== entry.label ? ` (name: ${matchedEvent.name} -> ${entry.label})` : "";
+        console.log(`[updated] ${matchedEvent.slug}${renamed}`);
         continue;
       }
 
-      await prisma.event.create({ data });
+      // Алиас с таким же адресом увёл бы новую страницу на старый турнир.
+      await prisma.eventSlugAlias.deleteMany({ where: { slug: newSlug } });
+      await prisma.event.create({ data: { ...data, slug: newSlug } });
       created += 1;
-      console.log(`[created] ${slug}`);
+      console.log(`[created] ${newSlug}`);
     } catch (error) {
       skipped += 1;
       console.error(`[skipped] ${entry.label}: ${error.message || error}`);

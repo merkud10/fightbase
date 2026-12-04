@@ -89,7 +89,50 @@ function normalizeEventDate(calendarDate, mainCardAt) {
   return new Date(Date.UTC(anchor.getUTCFullYear(), anchor.getUTCMonth(), anchor.getUTCDate()));
 }
 
+function slugFromLabel(label) {
+  return String(label || "")
+    .toLowerCase()
+    .replace(/['’]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 120);
+}
+
+// Адрес нового турнира без имён главного боя: бойцов меняют за дни до турнира,
+// и вместе со слагом турнира переезжали адреса всех прогнозов карда.
+// «UFC 335: Oliveira vs. Lopes» → «ufc-335»,
+// «UFC Fight Night: Adesanya vs. Kopylov» + дата → «ufc-fight-night-2026-12-05».
+// Название, из которого серию не выделить, даёт прежний слаг по полной метке.
+function stableEventSlug(label, date) {
+  const clean = String(label || "").trim();
+  let series = clean.split(":")[0].trim();
+
+  if (/\bvs\b/i.test(series)) {
+    const known = series.match(/^ufc(?:\s+fight\s+night|\s+on\s+[a-z0-9+]+)?(?:\s+\d+)?(?=\s|$)/i);
+    if (!known) {
+      return slugFromLabel(clean);
+    }
+    series = known[0];
+  }
+
+  const seriesSlug = slugFromLabel(series);
+  if (!seriesSlug) {
+    return slugFromLabel(clean);
+  }
+  if (/^ufc-\d+$/.test(seriesSlug)) {
+    return seriesSlug;
+  }
+
+  const time = new Date(date || 0).getTime();
+  if (!Number.isFinite(time) || time <= 0) {
+    return slugFromLabel(clean);
+  }
+  return `${seriesSlug}-${new Date(time).toISOString().slice(0, 10)}`;
+}
+
 module.exports = {
+  slugFromLabel,
+  stableEventSlug,
   normalizeEventLabel,
   deriveCardTimes,
   matchEspnEvent,
