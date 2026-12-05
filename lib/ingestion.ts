@@ -1113,6 +1113,17 @@ function buildExistingArticleResult(
   };
 }
 
+// Модель не ответила, а статья шла на публикацию: не сохраняем её вовсе и не
+// запоминаем ссылку — следующий сбор попробует снова. Иначе текст русского
+// источника уходит на сайт как есть, а английский оседает черновиком, который
+// сборщик уже не трогает. Ручной черновик из админки сохраняется как раньше.
+export function unlocalizedPublishRejection(localized: boolean, requestedStatus: ArticleStatus): string | null {
+  if (localized || requestedStatus !== "published") {
+    return null;
+  }
+  return "Article not saved: AI rewrite unavailable, the link will be retried on the next run";
+}
+
 export async function createDraftFromIngestion(input: IngestDraftInput): Promise<IngestDraftResult> {
   const sourceUrl = input.sourceUrl.trim();
   const source = await ensureSource(input.sourceLabel.trim(), sourceUrl, input.sourceType ?? "official");
@@ -1162,6 +1173,11 @@ export async function createDraftFromIngestion(input: IngestDraftInput): Promise
     localizedInput = await localizeIngestionInput(hydratedInput);
   } catch (error) {
     console.error("Failed to localize ingestion input", error);
+  }
+
+  const unlocalizedRejection = unlocalizedPublishRejection(localizedInput.localized, hydratedInput.status ?? "draft");
+  if (unlocalizedRejection) {
+    throw new Error(unlocalizedRejection);
   }
 
   const MIN_INTEREST_SCORE = 4;

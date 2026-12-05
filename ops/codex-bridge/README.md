@@ -31,8 +31,8 @@
 ## Установка / обновление
 
 ```bash
-scp -i ~/.ssh/fightbase_deploy -r ops/codex-bridge root@179.254.164.181:/root/codex-bridge-src
-ssh -i ~/.ssh/fightbase_deploy root@179.254.164.181 'bash /root/codex-bridge-src/install-vps.sh'
+scp -i ~/.ssh/fightbase_deploy -r ops/codex-bridge root@179.254.164.113:/root/codex-bridge-src
+ssh -i ~/.ssh/fightbase_deploy root@179.254.164.113 'bash /root/codex-bridge-src/install-vps.sh'
 ```
 
 ## Логин (один раз и при протухании)
@@ -40,7 +40,7 @@ ssh -i ~/.ssh/fightbase_deploy root@179.254.164.181 'bash /root/codex-bridge-src
 В ChatGPT: Settings → Security → Device code authorization → включить. Затем:
 
 ```bash
-ssh -i ~/.ssh/fightbase_deploy root@179.254.164.181 'sudo -H -u codexbridge codex login --device-auth'
+ssh -i ~/.ssh/fightbase_deploy root@179.254.164.113 'sudo -H -u codexbridge codex login --device-auth'
 ```
 
 Код из вывода подтвердить на своём устройстве. Проверка: `curl -s 127.0.0.1:8787/healthz` → `"loggedIn": true`.
@@ -84,7 +84,10 @@ Codex разлогинился. Ручной запуск: `sudo -u fightbase ba
 
 ## Переезд на новый VPS
 
-С 01.11.2026 мост живёт на `179.254.164.181` (Hostinux, Франкфурт, услуга
+С 01.11.2026 мост живёт на Hostinux; с 04.12.2026 адрес той же машины —
+`179.254.164.113` (до этого `179.254.164.181`; ключ хоста не менялся, на проде
+достаточно заменить IP в двух юнитах туннелей и добавить строку в known_hosts).
+Сервер: Франкфурт, услуга
 DE-Promo #40767 `vm40767.hostinux.network`, 1 vCPU, 1 ГБ RAM, 8 ГБ диск,
 Ubuntu 22.04; рядом Amnezia в Docker, UDP 32591 — не трогать). Прежние
 `31.56.48.34` (HostVDS, Франция, 31.10–01.11), `201.51.10.131` (Timeweb,
