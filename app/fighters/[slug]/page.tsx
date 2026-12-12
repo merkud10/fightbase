@@ -1,6 +1,6 @@
 
 import type { Metadata } from "next";
-import Image from "next/image";
+import "./profile.css";
 import Link from "next/link";
 import { hasFighterSlug } from "@/lib/fighter-history-links";
 import { notFound, permanentRedirect } from "next/navigation";
@@ -10,14 +10,14 @@ export const revalidate = 3600;
 import { Breadcrumbs } from "@/components/breadcrumbs";
 import { buildFighterStatRows, FighterNextFight, FighterWhereNext } from "@/components/fighter-next-fight";
 import { JsonLd } from "@/components/json-ld";
-import { PageHero } from "@/components/page-hero";
+import { FighterPoster } from "@/components/fighter-poster";
+import { fightOutcome, winBreakdown } from "@/lib/fighter-profile";
 import { getArticleHref } from "@/lib/article-routes";
 import { getFighterPageData, getUfcOfficialRankingLinks, getUfcRankingSnapshot, resolveFighterSlugAlias } from "@/lib/db";
 import { buildFighterSeo, findFighterRanking } from "@/lib/fighter-seo";
 import { getNamedCuratedComparisonPairs } from "@/lib/db/comparison";
-import { formatFightMethod, formatWeightClass, getDisplayName, getFighterInitials } from "@/lib/display";
+import { formatFightMethod, formatWeightClass, getDisplayName } from "@/lib/display";
 import { getLocale } from "@/lib/i18n";
-import { getDisplayImageUrl } from "@/lib/image-proxy";
 import { buildLocaleAlternates, localizePath } from "@/lib/locale-path";
 import { ogImageUrl } from "@/lib/seo";
 import { getSiteUrl } from "@/lib/site";
@@ -495,11 +495,14 @@ export default async function FighterPage({
         ? buildEnglishFighterBio(fighter)
         : fighter.bio;
   const seo = await resolveFighterSeo(data, locale);
-  const descriptionBits = seo.heroBits;
+  const methods = winBreakdown(fighter, locale);
+  const country = formatCountry(fighter.country, locale);
 
-  const hasVitals = Boolean(fighter.age || fighter.heightCm || fighter.reachCm || fighter.country);
+  const hasVitals = Boolean(fighter.age || fighter.heightCm || fighter.reachCm || country || fighter.team);
   const hasProfileRecentFights = profileRecentFights.length > 0;
-  const statRows = buildFighterStatRows(fighter, locale);
+  const statRows = buildFighterStatRows(methods.length ? {
+    ...fighter, winsByKnockout: null, winsBySubmission: null, winsByDecision: null
+  } : fighter, locale);
   const hasOfficialStats = statRows.length > 0;
 
   // Только курируемые пары: остальные страницы сравнения закрыты от индексации,
@@ -517,13 +520,14 @@ export default async function FighterPage({
     });
 
   return (
-    <main className="container">
+    <main className="container athlete-page">
       <JsonLd data={breadcrumbJsonLd} />
       <JsonLd data={personJsonLd} />
       <Breadcrumbs items={breadcrumbItems} locale={locale} />
-      <PageHero eyebrow={fighter.promotion?.shortName || "UFC"} title={displayName} description={descriptionBits.join(" · ")} />
+      <FighterPoster fighter={fighter} profileRecentFights={profileRecentFights}
+        locale={locale} country={country} ranking={seo.ranking} />
 
-      {hasProfileRecentFights || hasVitals || hasOfficialStats ? (
+      {hasProfileRecentFights || hasVitals || hasOfficialStats || comparisonPairs.length > 0 ? (
         <nav className="fighter-section-nav" aria-label={locale === "ru" ? "Разделы профиля" : "Profile sections"}>
           {hasProfileRecentFights ? (
             <a href="#recent-fights">{locale === "ru" ? "Последние бои" : "Recent fights"}</a>
@@ -534,6 +538,9 @@ export default async function FighterPage({
           {hasVitals ? (
             <a href="#fighter-vitals">{locale === "ru" ? "Параметры" : "Vitals"}</a>
           ) : null}
+          {comparisonPairs.length > 0 && (
+            <a href="#fighter-compare">{locale === "ru" ? "Сравнить" : "Compare"}</a>
+          )}
         </nav>
       ) : null}
 
@@ -548,30 +555,36 @@ export default async function FighterPage({
         />
       ) : null}
 
+      {methods.length > 0 && (
+        <section className="athlete-wins">
+          <h2>{locale === "ru" ? "Способы побед" : "Wins by method"}</h2>
+          {methods.map(method => (
+            <div key={method.label}>
+              <span>{method.label}</span>
+              <strong>{method.wins}</strong>
+              <div aria-hidden="true"><div style={{ width: method.share + "%" }} /></div>
+            </div>
+          ))}
+        </section>
+      )}
+
+      {comparisonPairs.length > 0 && (
+        <section id="fighter-compare">
+          <h2>{locale === "ru" ? "Сравнить с" : "Compare with"}</h2>
+          {comparisonPairs.map(pair => (
+            <Link key={pair.pairSlug} href={localizePath(`/compare/${pair.pairSlug}`, locale)}>{pair.opponentName} ↗</Link>
+          ))}
+        </section>
+      )}
+
       <section className="detail-grid">
         <article className="stack">
-          <div className="policy-card">
-            {fighter.photoUrl ? (
-              <Image
-                src={getDisplayImageUrl(fighter.photoUrl)}
-                alt={displayName}
-                className="fighter-profile-photo"
-                width={360}
-                height={450}
-                sizes="(max-width: 768px) calc(100vw - 64px), 360px"
-                priority
-              />
-            ) : (
-              <div className="fighter-avatar fighter-avatar-large" role="img" aria-label={displayName}>
-                {getFighterInitials(displayName)}
-              </div>
-            )}
-          </div>
-
-          <div className="policy-card">
-            <h3>{locale === "ru" ? "Профиль бойца" : "Profile summary"}</h3>
-            <p className="copy">{localizedBio}</p>
-          </div>
+          {localizedBio && (
+            <div className="policy-card">
+              <h3>{locale === "ru" ? "Профиль бойца" : "Profile summary"}</h3>
+              <p className="copy">{localizedBio}</p>
+            </div>
+          )}
 
           {hasProfileRecentFights ? (
             <div className="table-card" id="recent-fights" tabIndex={-1}>
@@ -580,7 +593,7 @@ export default async function FighterPage({
               {hasProfileRecentFights ? (
                 <div className="recent-fight-cards">
                   {profileRecentFights.map((fight) => (
-                    <article key={fight.id} className="recent-fight-card">
+                    <article key={fight.id} id={`bout-${fight.id}`} tabIndex={-1} className="recent-fight-card">
                       <div className="recent-fight-head">
                         <div>
                           <p className="recent-fight-opponent">
@@ -600,7 +613,9 @@ export default async function FighterPage({
                             {fight.eventName} • {formatDate(fight.date, locale)}
                           </p>
                         </div>
-                        <span className={`status-pill ${fight.result === "Победа" ? "is-live" : ""}`}>{fight.result}</span>
+                        <span className="athlete-outcome" data-outcome={fightOutcome(fight.result, locale).tone}>
+                          {fightOutcome(fight.result, locale).label}
+                        </span>
                       </div>
 
                       <div className="recent-fight-grid">
@@ -664,7 +679,8 @@ export default async function FighterPage({
                   {locale === "ru" ? "Размах рук" : "Reach"}: {formatVitalNumber(fighter.reachCm, locale === "ru" ? "см" : "cm", locale)}
                 </p>
               ) : null}
-              {fighter.country ? <p className="copy">{formatCountry(fighter.country, locale)}</p> : null}
+              {country && <p className="copy">{country}</p>}
+              {fighter.team && <p className="copy">{locale === "ru" ? "Клуб" : "Team"} · {fighter.team}</p>}
             </div>
           ) : null}
 
@@ -679,19 +695,6 @@ export default async function FighterPage({
                   </div>
                 ))}
               </div>
-            </div>
-          ) : null}
-
-          {comparisonPairs.length > 0 ? (
-            <div className="policy-card">
-              <h3>{locale === "ru" ? "Сравнить с" : "Compare with"}</h3>
-              <ul className="compare-links">
-                {comparisonPairs.map((pair) => (
-                  <li key={pair.pairSlug}>
-                    <Link href={localizePath(`/compare/${pair.pairSlug}`, locale)}>{pair.opponentName}</Link>
-                  </li>
-                ))}
-              </ul>
             </div>
           ) : null}
 

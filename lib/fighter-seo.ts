@@ -3,6 +3,7 @@
 // CTR 0.16%: заголовок и описание должны сразу отвечать, кто это, какой рекорд,
 // какая позиция и когда следующий бой.
 
+import { findRankingDivision } from "@/lib/ranking-divisions";
 import { formatWeightClass } from "@/lib/display";
 import type { Locale } from "@/lib/locale-config";
 import { isPoundForPoundRankingGroup } from "@/lib/ufc-rankings";
@@ -95,6 +96,8 @@ export type FighterSeoInput = {
 
 export function buildFighterSeo({ fighter, ranking, nextFight, lastFight, locale }: FighterSeoInput) {
   const ru = locale === "ru";
+  const division = ranking && findRankingDivision(ranking.division);
+  if (ranking && division) ranking = { ...ranking, division: ru ? division.ruTitle : division.enTitle };
   const displayName = (ru ? fighter.nameRu : null) ?? fighter.name;
   const fullName = ru && fighter.nameRu ? `${fighter.nameRu} (${fighter.name})` : fighter.name;
   const record = fighter.record?.trim() || null;
@@ -155,5 +158,5 @@ export function buildFighterSeo({ fighter, ranking, nextFight, lastFight, locale
     lead.push("UFC stats, recent fights, measurements and FightBase picks.");
   }
 
-  return { title, description: lead.join(" "), heroBits };
+  return { title, description: lead.join(" "), heroBits, ranking };
 }

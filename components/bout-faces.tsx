@@ -32,6 +32,11 @@ for (const language of ["en", "ru"]) {
   }
 }
 
+export function CountryFlag({ country }: { country: string }) {
+  const Flag = flags.get(country.trim());
+  return Flag ? <Flag width={20} height={14} aria-label={country} /> : null;
+}
+
 export function BoutFaces({ fight, locale, featured = false }: {
   fight: { fighterA: Fighter; fighterB: Fighter; winnerFighterId?: string | null };
   locale: Locale;
@@ -41,7 +46,6 @@ export function BoutFaces({ fight, locale, featured = false }: {
     <div className={featured ? "bout-faces featured" : "bout-faces"}>
       {[fight.fighterA, fight.fighterB].map(fighter => {
         const name = getDisplayName(fighter, locale);
-        const Flag = flags.get(fighter.country.trim());
         return (
           <Link key={fighter.id} href={localizePath(`/fighters/${fighter.slug}`, locale)}
             className={fight.winnerFighterId === fighter.id ? "bout-winner" : undefined}>
@@ -53,7 +57,7 @@ export function BoutFaces({ fight, locale, featured = false }: {
             </span>
             <span>
               <strong>{name}</strong>
-              {featured && <small>{Flag && <Flag width={20} height={14} aria-label={fighter.country} />} {fighter.record}</small>}
+              {featured && <small><CountryFlag country={fighter.country} /> {fighter.record}</small>}
             </span>
           </Link>
         );

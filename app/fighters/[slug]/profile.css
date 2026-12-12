@@ -1,0 +1,179 @@
+.athlete-page {
+  --profile-line: 1px solid #ffffff20;
+  --profile-title: italic 600 24px/1.2 var(--font-heading), sans-serif;
+}
+.athlete-poster {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: minmax(0, 58%) 1fr;
+  gap: 24px 0;
+  padding: clamp(24px, 4vw, 52px);
+  border: var(--profile-line);
+  border-radius: 14px;
+  background: repeating-linear-gradient(117deg, transparent 0 30px, #ffffff08 30px 31px),
+    linear-gradient(117deg, transparent 62%, #ed232e 62% 72%, #570d13 72% 75%, transparent 75%),
+    radial-gradient(ellipse at 85% 85%, #902024, transparent 53%), #121214;
+}
+.athlete-identity { align-self: center; }
+.athlete-division, .athlete-country, .athlete-strip, .athlete-form, #fighter-compare {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.athlete-division { font-weight: 600; font-size: 15px; }
+.athlete-division strong {
+  padding: 6px 12px;
+  background: #d8212a;
+  transform: skewX(-9deg);
+  color: white;
+  font: 600 18px/1.1 var(--font-heading), sans-serif;
+  text-transform: uppercase;
+}
+.athlete-division a:hover, .athlete-page .fighter-next-title a:hover { color: #ff746e; }
+.athlete-identity h1 {
+  margin: 18px 0 0;
+  font: italic 700 clamp(42px, 5.3vw, 78px)/1.08 var(--font-heading), sans-serif;
+  text-transform: uppercase;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  color: white;
+}
+.athlete-identity .long-name { font-size: clamp(32px, 4.1vw, 58px); }
+.athlete-nickname { margin: 10px 0 0; font: italic 500 23px var(--font-heading), sans-serif; color: #ff837d; }
+.athlete-country { margin: 14px 0 0; font-size: 15px; }
+.athlete-photo {
+  position: absolute;
+  inset: 4% 1% 0 auto;
+  width: 46%;
+  z-index: -1;
+  display: grid;
+  place-items: center;
+  color: #ffffffc9;
+  font: italic 700 clamp(55px, 10vw, 134px) var(--font-heading), sans-serif;
+}
+.athlete-photo img { mask-image: linear-gradient(90deg, transparent, black 14%); object-fit: contain; object-position: center bottom; filter: grayscale(1) contrast(1.09) drop-shadow(0 2px 14px #0006); }
+.athlete-strip { grid-column: 1; gap: 16px 32px; }
+.athlete-strip > div > span {
+  display: block;
+  margin-bottom: 7px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #c8c8d0;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+}
+.athlete-strip b { font: 600 34px/1 var(--font-heading), sans-serif; }
+.athlete-form { gap: 5px; }
+.athlete-page [data-outcome] { background: #38383f; color: white; border-radius: 6px; font-size: 13px; font-weight: 600; }
+.athlete-page [data-outcome="win"] { background: #124736; color: #86f7c3; }
+.athlete-page [data-outcome="loss"] { background: #621c22; color: #ffaaa8; }
+.athlete-page [data-outcome="draw"] { background: #4a3917; color: #ffdc8d; }
+.athlete-form a { display: grid; place-items: center; width: 34px; height: 34px; }
+.athlete-form a:hover { outline: 1px solid; }
+.athlete-outcome { padding: 5px 10px; text-align: center; }
+.athlete-page .fighter-section-nav { margin: 12px 0 22px; }
+.athlete-page .fighter-section-nav a, #fighter-compare a { background: #171719; border: var(--profile-line); border-radius: 7px; }
+.athlete-page .fighter-section-nav a:hover, #fighter-compare a:hover { border-color: #fa544d; }
+.athlete-page .fighter-next {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 12px;
+  align-items: center;
+  background: linear-gradient(105deg, #281719, #151517 50%);
+  border: var(--profile-line);
+  border-left: 4px solid #ef3635;
+  border-radius: 10px;
+  padding: 20px;
+  margin-bottom: 22px;
+}
+.athlete-page .fighter-next p { margin: 0; }
+.athlete-page .fighter-next .kicker { color: #ff827c; }
+.athlete-page .fighter-next-actions { grid-column: 2; grid-row: 1 / 4; align-items: center; gap: 10px; }
+.athlete-page .fighter-next-actions a {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 44px;
+  padding: 10px 14px;
+  border: var(--profile-line);
+  border-radius: 7px;
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+  color: white;
+}
+.athlete-page .fighter-next-actions .action-link { background: #d52029; }
+.athlete-page .fighter-next-actions a:hover { border-color: #ff807a; }
+.athlete-wins {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: center;
+  gap: 22px;
+  margin: 22px 0;
+}
+.athlete-wins h2, #fighter-compare h2 { margin: 0; font: var(--profile-title); }
+.athlete-wins > div { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 6px; font-size: 14px; }
+.athlete-wins strong { font: 600 23px var(--font-heading), sans-serif; }
+.athlete-wins > div > div { grid-column: 1 / -1; height: 7px; background: #323236; border-radius: 6px; overflow: hidden; }
+.athlete-wins > div > div > div { background: #ff4743; height: 100%; }
+#fighter-compare { margin: 24px 0; }
+#fighter-compare h2 { margin-right: 10px; }
+#fighter-compare a { padding: 12px; font-size: 14px; }
+#fighter-compare, .athlete-page .recent-fight-card { scroll-margin-top: 104px; }
+.athlete-page .recent-fight-card:target { background: #241719; box-shadow: -3px 0 #f13436; padding: 14px; }
+.athlete-page .recent-fight-grid { display: flex; flex-wrap: wrap; gap: 6px 20px; }
+.athlete-page .recent-fight-grid > div { flex-wrap: wrap; }
+.athlete-page #fighter-stats .recent-fight-grid > div { width: 100%; justify-content: space-between; }
+.athlete-page .recent-fight-opponent { font: 500 21px var(--font-heading), sans-serif; }
+.athlete-page .stack { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 1040px) {
+  .athlete-page .fighter-next { grid-template-columns: 1fr; }
+  .athlete-page .fighter-next-actions { grid-column: 1; grid-row: auto; margin-top: 7px; }
+  .athlete-wins { grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .athlete-wins h2 { grid-column: 1 / -1; }
+}
+@media (max-width: 680px) {
+  .athlete-poster { padding: 16px; gap: 16px; grid-template-columns: minmax(0, 62%) 1fr; }
+  .athlete-identity { min-height: 158px; text-shadow: 0 1px 5px #09090a; }
+  .athlete-identity h1 { margin-top: 12px; font-size: clamp(24px, 7.6vw, 40px); }
+  .athlete-identity .long-name { font-size: clamp(18px, 5.55vw, 32px); }
+  .athlete-division { font-size: 12px; gap: 6px; }
+  .athlete-division a { max-width: 100%; }
+  .athlete-division strong { font-size: 14px; padding: 4px 7px; }
+  .athlete-nickname { margin: 5px 0 0; font-size: 17px; }
+  .athlete-country { font-size: 13px; margin-top: 8px; }
+  .athlete-strip {
+    grid-column: 1 / -1;
+    justify-content: space-between;
+    gap: 10px;
+    background: #19191b;
+    border-top: var(--profile-line);
+    padding: 12px 16px;
+    margin: 0 -16px -16px;
+  }
+  .athlete-strip > div > span { font-size: 10px; letter-spacing: .5px; }
+  .athlete-strip b { font-size: 27px; }
+  .athlete-form { gap: 4px; }
+  .athlete-form a { width: clamp(27px, 8vw, 34px); height: 32px; }
+  .athlete-photo { right: -5%; width: 54%; bottom: 0; }
+  .athlete-photo img { mask-image: linear-gradient(90deg, transparent 3%, black 27%); }
+  .athlete-poster:has(.athlete-strip) .athlete-photo { bottom: 75px; }
+  .athlete-page .fighter-section-nav { gap: 6px; }
+  .athlete-page .fighter-section-nav:has(a:nth-child(4)) { display: grid; grid-template-columns: repeat(2, 1fr); }
+  .athlete-page .fighter-section-nav a { flex: 1 1 auto; justify-content: center; padding: 6px 9px; font-size: 13px; }
+  .athlete-page .fighter-next { padding: 15px; }
+  .athlete-page .fighter-next-actions { gap: 6px; }
+  .athlete-page .fighter-next-actions a { flex: 1 1 auto; font-size: 13px; padding: 8px; }
+  #fighter-compare h2 { width: 100%; }
+  .athlete-wins { grid-template-columns: 1fr; }
+  .athlete-wins > div { grid-template-columns: 100px minmax(0, 1fr) 28px; }
+  .athlete-wins strong { grid-column: 3; text-align: right; font-size: 19px; }
+  .athlete-wins > div > div { grid-column: 2; grid-row: 1; }
+  .athlete-page .recent-fight-head { flex-direction: row; gap: 8px; flex-wrap: wrap; }
+  .athlete-page .recent-fight-head > div { flex: 1 1 145px; }
+  .athlete-page .recent-fight-grid { margin-top: 10px; }
+  .athlete-page .recent-fight-grid > div { justify-content: space-between; width: 100%; }
+}
