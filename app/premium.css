@@ -6,11 +6,10 @@
   color: #fff;
 }
 
-.site-header .brand-mark {
-  width: 30px;
-  height: 29px;
-  background: #ff3b38;
-  clip-path: polygon(25% 0, 100% 0, 92% 23%, 42% 23%, 38% 38%, 78% 38%, 70% 61%, 32% 61%, 20% 100%, 0 100%);
+.site-header .brand-logo {
+  flex: none;
+  width: 48px;
+  height: auto;
 }
 
 .brand-accent { color: #ff3b38; }
@@ -37,7 +36,7 @@
 
 @media (max-width: 790px) {
   .site-header .brand { font-size: 24px; }
-  .site-header .brand-mark { width: 24px; height: 23px; }
+  .site-header .brand-logo { width: 38px; }
   body:has(.mobile-dock) { padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
   html:has(.mobile-dock) { scroll-padding-bottom: calc(70px + env(safe-area-inset-bottom)); }
   .header-navigation-panel { max-height: calc(100dvh - 128px - env(safe-area-inset-bottom)); }

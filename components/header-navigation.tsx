@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -69,7 +70,7 @@ export function HeaderNavigation({
       <header className="site-header">
         <div className="container site-header-inner">
           <Link href={homeHref} className="brand">
-            <span className="brand-mark" aria-hidden="true" />
+            <Image className="brand-logo" src="/icon.png" alt="" width={48} height={48} priority />
             <span>Fight<span className="brand-accent">Base</span></span>
           </Link>
 
