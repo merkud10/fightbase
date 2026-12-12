@@ -5,10 +5,12 @@ import Link from "next/link";
 
 export const revalidate = 1800;
 
+import { HomePoster } from "@/components/home-poster";
+import { hasNamedOpponents, homePredictionPath } from "@/lib/home-card";
 import { ArticleCard } from "@/components/cards";
 import { getArticleHref } from "@/lib/article-routes";
 import { JsonLd } from "@/components/json-ld";
-import { MetrikaGoalLink, MetrikaInternalLink } from "@/components/metrika-goal-link";
+import { MetrikaGoalLink } from "@/components/metrika-goal-link";
 import { PushSubscribeButton } from "@/components/push-subscribe-button";
 import {
   getEventNightEvent,
@@ -18,7 +20,7 @@ import {
   getUfcRankingSnapshot
 } from "@/lib/db";
 import { formatCardTime } from "@/lib/event-time";
-import { formatEventLocation, formatWeightClass, getDisplayName, isUsablePhoto } from "@/lib/display";
+import { getDisplayName } from "@/lib/display";
 import { getDisplayImageUrl } from "@/lib/image-proxy";
 import { getLocale } from "@/lib/i18n";
 import { buildLocaleAlternates, localizePath } from "@/lib/locale-path";
@@ -95,14 +97,11 @@ export default async function HomePage() {
   ]);
   const leadEvent = events[0];
   const leadFight = leadEventFights[0];
-  const leadPick = leadFight ? pickFor(leadFight) : null;
-  // Кард ближайшего турнира: только бои со снапшотом прогноза, главный бой уже
-  // показан полосой выше.
-  const cardFights = leadEventFights.filter((fight) => fight.predictionSnapshot).slice(1, 8);
-  // Первый экран — новости: главная с фото и колонка заголовков, остальное сеткой ниже.
+  const showPoster = Boolean(leadFight && hasNamedOpponents(leadFight));
+  const cardFights = leadEvent ? leadEventFights.filter((fight) => homePredictionPath(leadEvent.slug, fight)) : [];
   const leadArticle = articles[0] ?? null;
   const headlineArticles = articles.slice(1, 6);
-  const moreArticles = articles.slice(6, 15);
+  const moreArticles = articles.slice(showPoster ? 3 : 6, 15);
   const upcomingEvents = events.slice(0, 4);
   const sinceNote = predictionStatsSinceNote(getPredictionStatsSince(), locale);
 
@@ -198,108 +197,76 @@ export default async function HomePage() {
         </Link>
       ) : null}
 
-      <section className="container home-top" aria-label={isRu ? "Главное" : "Top stories"}>
-        <h1 className="home-kicker">{isRu ? "Новости UFC" : "UFC news"}</h1>
-        <div className="home-top-grid">
-          {leadArticle ? (
-            <article className="home-lead">
-              {leadArticle.coverImageUrl ? (
-                <Link href={localizePath(getArticleHref(leadArticle.category, leadArticle.slug), locale)} className="home-lead-cover">
-                  <Image
-                    src={getDisplayImageUrl(leadArticle.coverImageUrl)}
-                    alt={leadArticle.coverImageAlt || leadArticle.title}
-                    width={960}
-                    height={540}
-                    sizes="(max-width: 1000px) 100vw, 700px"
-                    priority
-                  />
+      {showPoster && leadEvent ? (
+        <>
+          <HomePoster event={leadEvent} locale={locale} />
+          <section className="container poster-news">
+            <div className="poster-heading">
+              <h2>{isRu ? "Новости UFC" : "UFC news"}</h2>
+              <Link href={localizePath("/news", locale)}>{isRu ? "Все новости" : "All news"} →</Link>
+            </div>
+            <div className="poster-grid">
+              {articles.slice(0, 3).map((article) => (
+                <Link key={article.id} href={localizePath(getArticleHref(article.category, article.slug), locale)}>
+                  <time dateTime={article.publishedAt.toISOString()}>{formatStamp(article.publishedAt)}</time>
+                  <h3>{article.title}</h3>
                 </Link>
-              ) : null}
-              <p className="home-item-date">
-                <time dateTime={leadArticle.publishedAt.toISOString()}>{formatStamp(leadArticle.publishedAt)}</time>
-              </p>
-              <h2>
-                <Link href={localizePath(getArticleHref(leadArticle.category, leadArticle.slug), locale)}>{leadArticle.title}</Link>
-              </h2>
-              <p className="home-lead-excerpt">{leadArticle.excerpt}</p>
-            </article>
-          ) : null}
-
-          {headlineArticles.length > 0 ? (
-            <div className="home-headlines-col">
-              <ul className="home-headline-list">
-                {headlineArticles.map((article) => (
-                  <li key={article.id}>
-                    <time dateTime={article.publishedAt.toISOString()}>{formatStamp(article.publishedAt)}</time>
-                    <Link href={localizePath(getArticleHref(article.category, article.slug), locale)}>{article.title}</Link>
-                  </li>
-                ))}
-              </ul>
-              <Link href={localizePath("/news", locale)} className="home-more">
-                {isRu ? "Все новости →" : "All stories →"}
-              </Link>
+              ))}
             </div>
-          ) : null}
-        </div>
-      </section>
-
-      {leadEvent && leadFight ? (
-        <section className="container" aria-label={isRu ? "Ближайший турнир" : "Next event"}>
-          <div className="home-fight">
-            <div className="home-fight-info">
-              <p className="home-fight-label">
-                {isRu ? "Ближайший турнир" : "Next event"} · {formatShortDate(new Date(leadEvent.date))} ·{" "}
-                {formatEventLocation(leadEvent.city, leadEvent.venue, locale)}
-              </p>
-              <h2>
-                {getDisplayName(leadFight.fighterA, locale)} — {getDisplayName(leadFight.fighterB, locale)}
-              </h2>
-              <p className="home-fight-sub">
-                {leadEvent.name} · {formatWeightClass(leadFight.weightClass, locale)}
-              </p>
-              {leadPick ? (
-                <p className="home-fight-pick">
-                  <span>{isRu ? "Пик ИИ-модели" : "AI model pick"}</span>
-                  <strong>
-                    {getDisplayName(leadPick.fighter, locale)} · {leadPick.percent}%
-                  </strong>
-                  {leadPick.underdog ? <em>{isRu ? "андердог" : "underdog"}</em> : null}
-                </p>
-              ) : isPickPending(leadFight) ? (
-                <p className="home-fight-pick home-fight-pick--pending">{pickPendingText(locale)}</p>
-              ) : null}
-              <div className="home-fight-actions">
-                {leadFight.predictionSnapshot ? (
-                  <MetrikaInternalLink
-                    href={localizePath(`/predictions/${leadEvent.slug}/${leadFight.slug ?? ""}`, locale)}
-                    goal="home_prediction_click"
-                    className="button"
-                  >
-                    {isRu ? "Разбор и прогноз боя" : "Fight breakdown and pick"}
-                  </MetrikaInternalLink>
+          </section>
+        </>
+      ) : (
+        <section className="container home-top" aria-label={isRu ? "Главное" : "Top stories"}>
+          <h1 className="home-kicker">{isRu ? "Новости UFC" : "UFC news"}</h1>
+          <div className="home-top-grid">
+            {leadArticle ? (
+              <article className="home-lead">
+                {leadArticle.coverImageUrl ? (
+                  <Link href={localizePath(getArticleHref(leadArticle.category, leadArticle.slug), locale)} className="home-lead-cover">
+                    <Image
+                      src={getDisplayImageUrl(leadArticle.coverImageUrl)}
+                      alt={leadArticle.coverImageAlt || leadArticle.title}
+                      width={960}
+                      height={540}
+                      sizes="(max-width: 1000px) 100vw, 700px"
+                      priority
+                    />
+                  </Link>
                 ) : null}
-                <MetrikaInternalLink href={localizePath(`/events/${leadEvent.slug}`, locale)} goal="home_event_click" className="button-secondary">
-                  {isRu ? "Полный кард" : "Full card"}
-                </MetrikaInternalLink>
+                <p className="home-item-date">
+                  <time dateTime={leadArticle.publishedAt.toISOString()}>{formatStamp(leadArticle.publishedAt)}</time>
+                </p>
+                <h2>
+                  <Link href={localizePath(getArticleHref(leadArticle.category, leadArticle.slug), locale)}>{leadArticle.title}</Link>
+                </h2>
+                <p className="home-lead-excerpt">{leadArticle.excerpt}</p>
+              </article>
+            ) : null}
+
+            {headlineArticles.length > 0 ? (
+              <div className="home-headlines-col">
+                <ul className="home-headline-list">
+                  {headlineArticles.map((article) => (
+                    <li key={article.id}>
+                      <time dateTime={article.publishedAt.toISOString()}>{formatStamp(article.publishedAt)}</time>
+                      <Link href={localizePath(getArticleHref(article.category, article.slug), locale)}>{article.title}</Link>
+                    </li>
+                  ))}
+                </ul>
+                <Link href={localizePath("/news", locale)} className="home-more">
+                  {isRu ? "Все новости →" : "All stories →"}
+                </Link>
               </div>
-            </div>
-            <div className="home-fight-faces" aria-hidden="true">
-              {isUsablePhoto(leadFight.fighterA.photoUrl) ? (
-                <Image src={getDisplayImageUrl(String(leadFight.fighterA.photoUrl))} alt="" width={180} height={220} sizes="(max-width: 720px) 34vw, 150px" />
-              ) : null}
-              {isUsablePhoto(leadFight.fighterB.photoUrl) ? (
-                <Image src={getDisplayImageUrl(String(leadFight.fighterB.photoUrl))} alt="" width={180} height={220} sizes="(max-width: 720px) 34vw, 150px" />
-              ) : null}
-            </div>
+            ) : null}
           </div>
         </section>
-      ) : null}
+      )}
 
       <section className="container home-three">
         {cardFights.length > 0 && leadEvent ? (
           <div className="home-block">
             <h3>
-              {isRu ? "Кард турнира" : "Fight card"}
+              {isRu ? "Прогнозы на турнир" : "Card predictions"}
               <Link href={localizePath("/predictions", locale)} className="section-link">
                 {isRu ? "Все прогнозы" : "All picks"}
               </Link>

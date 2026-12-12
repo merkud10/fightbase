@@ -647,24 +647,6 @@ h3 {
   color: var(--red);
 }
 
-/* Ближайший бой: полоса вместо постера на весь экран. */
-.home-fight {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 32px;
-  align-items: end;
-  margin-top: 56px;
-  padding: 28px 32px 0;
-  background: var(--bg-elevated);
-  border-radius: 4px;
-  overflow: hidden;
-}
-
-.home-fight-info {
-  padding-bottom: 28px;
-}
-
-.home-fight-label,
 .home-block h3 {
   margin: 0 0 10px;
   font-family: var(--font-body), sans-serif;
@@ -674,58 +656,6 @@ h3 {
   line-height: 1.3;
   text-transform: uppercase;
   color: var(--muted);
-}
-
-.home-fight h2 {
-  margin: 0 0 6px;
-  font-size: clamp(1.625rem, 2.8vw, 2.25rem);
-}
-
-.home-fight-sub {
-  margin: 0;
-  font-size: var(--s-small);
-  color: var(--text-2);
-}
-
-.home-fight-pick {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 12px;
-  margin: 18px 0 0;
-  font-size: var(--s-small);
-  color: var(--muted);
-}
-
-.home-fight-pick strong {
-  font-size: var(--s-lead);
-  font-weight: 600;
-  color: var(--text-strong);
-}
-
-.home-fight-pick em {
-  font-style: normal;
-  color: var(--red);
-}
-
-.home-fight-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin-top: 20px;
-}
-
-.home-fight-faces {
-  display: flex;
-  align-items: flex-end;
-  gap: 4px;
-}
-
-.home-fight-faces img {
-  width: 150px;
-  height: 184px;
-  object-fit: cover;
-  object-position: top;
 }
 
 .home-three {
@@ -925,26 +855,6 @@ h3 {
 }
 
 @media (max-width: 720px) {
-  .home-fight {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 0;
-    padding: 22px 18px 0;
-  }
-
-  .home-fight-info {
-    padding-bottom: 18px;
-  }
-
-  .home-fight-faces {
-    justify-content: center;
-  }
-
-  .home-fight-faces img {
-    width: 34vw;
-    height: auto;
-    aspect-ratio: 9 / 11;
-  }
-
   .home-lead-cover {
     margin-left: -16px;
     margin-right: -16px;

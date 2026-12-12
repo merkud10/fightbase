@@ -9,11 +9,12 @@ export async function Header() {
   const navItems = [
     // Аналитика, интервью и сравнение — в подвале: в шапке девять пунктов
     // не читались и переносились на вторую строку.
-    { href: "/news", label: t.nav.news },
+    { href: "/", label: locale === "ru" ? "Главная" : "Home" },
     { href: "/events", label: t.nav.events },
     { href: "/predictions", label: t.nav.predictions },
     { href: "/rankings", label: t.nav.rankings },
     { href: "/fighters", label: t.nav.fighters },
+    { href: "/news", label: t.nav.news },
     { href: "/search", label: locale === "ru" ? "Поиск" : "Search" }
   ];
 

@@ -3,6 +3,7 @@ import { Inter, Oswald } from "next/font/google";
 
 import "./globals.css";
 import "./redesign.css";
+import "./premium.css";
 
 import { Footer } from "@/components/footer";
 import { FloatingSocialLinks } from "@/components/floating-social-links";

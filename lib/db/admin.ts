@@ -1,6 +1,7 @@
 import type { ArticleStatus } from "@prisma/client";
 import { cache } from "react";
 
+import { eventNightWindow, eventNightWindowBounds } from "@/lib/event-night";
 import { sortFightsForCard } from "@/lib/fight-card";
 import { getOperationalAlerts } from "@/lib/operational-monitoring";
 import { prisma } from "@/lib/prisma";
@@ -276,6 +277,7 @@ export async function getAdminArticleEditorData(articleId: string) {
 }
 
 export async function getHomePageData() {
+  const now = new Date();
   const [articles, leadArticle, events, fallbackFighters, totalArticles, totalEvents, totalFighters] = await Promise.all([
     // Главная показывает всю ленту (новости, интервью, аналитику), а не только
     // рубрику «Новости»: интервью выходят чаще и иначе лента на главной отстаёт.
@@ -302,6 +304,7 @@ export async function getHomePageData() {
     prisma.event.findMany({
       where: {
         status: { in: ["upcoming", "live"] },
+        date: { gte: eventNightWindowBounds(now).minDate },
         fights: { some: {} }
       },
       orderBy: [{ date: "asc" }],
@@ -335,18 +338,16 @@ export async function getHomePageData() {
   ]);
   const visibleArticles = articles.filter((article) => hasRenderablePublicArticleImage(article.coverImageUrl)).slice(0, 6);
   const visibleLeadArticle = leadArticle && hasRenderablePublicArticleImage(leadArticle.coverImageUrl) ? leadArticle : null;
-  const orderedEvents = events.map((event) => ({
-    ...event,
-    fights: sortFightsForCard(event.fights).slice(0, 4)
-  }));
-  // Пики на главный кард ближайшего турнира: бои со снапшотом в порядке карда.
-  const leadEventFights = events[0] ? sortFightsForCard(events[0].fights).slice(0, 8) : [];
+  const orderedEvents = events
+    .filter((event) => eventNightWindow(event).end >= now)
+    .map((event) => ({ ...event, fights: sortFightsForCard(event.fights) }));
+  const leadEventFights = orderedEvents[0]?.fights.slice(0, 8) ?? [];
 
   const leadEvent = orderedEvents[0];
   const eventFighterIds = new Set<string>();
 
   if (leadEvent) {
-    for (const fight of leadEvent.fights) {
+    for (const fight of leadEvent.fights.slice(0, 4)) {
       eventFighterIds.add(fight.fighterAId);
       eventFighterIds.add(fight.fighterBId);
     }
