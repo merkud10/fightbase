@@ -56,6 +56,7 @@ type SportsEventInput = {
   description: string;
   inLanguage?: string;
   date: Date;
+  dateOnly?: boolean;
   venue: string;
   city: string;
   status: string;
@@ -89,8 +90,10 @@ export function buildSportsEventJsonLd(input: SportsEventInput): Record<string, 
     name: input.name,
     description: input.description,
     url: input.url,
-    startDate: input.date.toISOString(),
-    endDate: new Date(input.date.getTime() + EVENT_DURATION_MS).toISOString(),
+    ...(input.dateOnly ? { startDate: input.date.toISOString().slice(0, 10) } : {
+      startDate: input.date.toISOString(),
+      endDate: new Date(input.date.getTime() + EVENT_DURATION_MS).toISOString()
+    }),
     eventStatus: eventStatusUrl(input.status),
     eventAttendanceMode: "https://schema.org/OfflineEventAttendanceMode",
     location: {

@@ -24,6 +24,7 @@ const staticRoutes = [
   "/rankings",
   "/compare",
   "/predictions",
+  "/predictions/accuracy",
   "/quotes",
   "/about",
   "/disclaimer",
@@ -92,6 +93,8 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
         fight: {
           select: {
             slug: true,
+            status: true,
+            updatedAt: true,
             event: {
               select: {
                 slug: true
@@ -171,7 +174,8 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       .filter((snapshot) => snapshot.fight.slug && !isPlaceholderFightSlug(snapshot.fight.slug))
       .map((snapshot) => ({
         url: `${siteUrl}/ru/predictions/${snapshot.fight.event.slug}/${snapshot.fight.slug}`,
-        lastModified: snapshot.updatedAt,
+        lastModified: snapshot.fight.status === "completed" && snapshot.fight.updatedAt > snapshot.updatedAt
+          ? snapshot.fight.updatedAt : snapshot.updatedAt,
         changeFrequency: "daily" as const,
         priority: 0.85
       })),

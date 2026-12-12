@@ -203,6 +203,7 @@ export default async function EventPage({
     description: event.summary,
     url: eventUrl,
     inLanguage: locale === "ru" ? "ru-RU" : "en-US",
+    dateOnly: !(event.earlyPrelimsAt || event.prelimsAt || event.mainCardAt),
     date: event.earlyPrelimsAt ?? event.prelimsAt ?? event.mainCardAt ?? event.date,
     venue: event.venue,
     city: event.city,

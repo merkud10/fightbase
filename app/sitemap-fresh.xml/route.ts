@@ -12,7 +12,7 @@ const FRESH_DAYS = 3;
 export async function GET() {
   const siteUrl = getSiteUrl().toString().replace(/\/$/, "");
   const since = new Date(Date.now() - FRESH_DAYS * 86_400_000);
-  const pages = await getFreshPages(since, { includeUpcomingEvents: true });
+  const pages = await getFreshPages(since, { includeUpcomingEvents: true, includeFighters: true });
   const xml = buildSitemapXml(pages.map((page) => ({ url: `${siteUrl}/ru${page.path}`, lastModified: page.lastModified })));
 
   return new Response(xml, {

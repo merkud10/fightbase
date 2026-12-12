@@ -52,9 +52,9 @@ test("buildFighterSeo writes a name-query title with record and a description wi
     lastFight: null,
     locale: "ru"
   });
-  assert.equal(seo.title, "Сонг Ядонг (Song Yadong): рекорд 22-9-1, статистика и бои UFC");
-  assert.match(seo.description, /^Сонг Ядонг «Kung Fu Kid» — боец UFC \(Китай\), №8 легчайшего веса, рекорд 22-9-1, 28 лет\./);
-  assert.match(seo.description, /Следующий бой: Умар Нурмагомедов, UFC 336, 14 февраля 2027\./);
+  assert.equal(seo.title, "Сонг Ядонг — следующий бой 14 февраля 2027 · Умар Нурмагомедов");
+  assert.match(seo.description, /Сонг Ядонг «Kung Fu Kid» — боец UFC \(Китай\), №8 легчайшего веса, рекорд 22-9-1, 28 лет\./);
+  assert.match(seo.description, /^Следующий бой: Умар Нурмагомедов, UFC 336, 14 февраля 2027\./);
   assert.deepEqual(seo.heroBits, ["№8 легчайшего веса", "22-9-1", "Легчайший вес", "Китай", "28 лет", "Team Alpha Male"]);
 });
 
@@ -66,9 +66,9 @@ test("buildFighterSeo handles a champion without next fight and falls back to th
     lastFight: { opponentName: "Шон О'Мэлли", result: "Победа", dateLabel: "25 января 2026" },
     locale: "ru"
   });
-  assert.equal(seo.title, "Мераб Двалишвили (Merab Dvalishvili): рекорд 20-4-0, статистика и бои UFC");
+  assert.equal(seo.title, "Мераб Двалишвили — рекорд 20-4, последний бой и статистика UFC");
   assert.match(seo.description, /чемпион UFC в легчайшем весе/);
-  assert.match(seo.description, /Последний бой: Шон О'Мэлли, победа, 25 января 2026\./);
+  assert.match(seo.description, /^Последний бой: Шон О'Мэлли, победа, 25 января 2026\./);
   assert.equal(seo.heroBits[0], "Чемпион UFC");
 });
 

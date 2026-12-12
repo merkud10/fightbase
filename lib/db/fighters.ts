@@ -636,7 +636,9 @@ export const getFighterPageData = cache(async function getFighterPageData(slug: 
   const nextFight = await prisma.fight.findFirst({
     where: {
       status: "scheduled",
-      event: { status: { in: ["upcoming", "live"] } },
+      // Дата карда может быть записана полуночью предыдущего дня в США.
+      // Оставляем запас на ночной эфир, но исключаем устаревшие анонсы.
+      event: { status: { in: ["upcoming", "live"] }, date: { gte: new Date(Date.now() - 36 * 3600000) } },
       OR: [{ fighterAId: fighter.id }, { fighterBId: fighter.id }]
     },
     orderBy: { event: { date: "asc" } },

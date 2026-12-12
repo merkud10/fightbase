@@ -34,7 +34,9 @@ import { TelegramPicksCta } from "@/components/telegram-picks-cta";
 import { getSiteUrl } from "@/lib/site";
 import { buildSportsEventJsonLd, toAbsoluteUrl } from "@/lib/structured-data";
 
-export const revalidate = 86400;
+import { boutSeo } from "@/lib/bout-seo";
+
+export const revalidate = 900;
 export const dynamicParams = true;
 
 function splitIntoParagraphs(text: string) {
@@ -104,7 +106,7 @@ export async function generateMetadata({
   }
 
   const { snapshot, fight } = data;
-  const snapshotContent = getSnapshotContent(snapshot, locale);
+  const snapshotContent = locale === "ru" ? boutSeo(fight) : getSnapshotContent(snapshot, locale);
   const metaDescription = clampDescription(snapshotContent.metaDescription);
   const ogImage = ogImageUrl(
     [fight.fighterA.photoUrl, fight.fighterB.photoUrl].find((url) => isUsablePhoto(url))
@@ -164,7 +166,7 @@ export default async function FightPredictionPage({
 
   const { fight, snapshot, relatedArticles, relatedPredictionArticles, fightPredictionArticle, cardFights } = data;
   const division = findRankingDivision(fight.weightClass);
-  const prediction = getSnapshotContent(snapshot, locale);
+  const prediction = { ...getSnapshotContent(snapshot, locale), ...(locale === "ru" ? boutSeo(fight) : {}) };
   const next = nextCardFight(fight, cardFights.filter(other => !isPlaceholderFightSlug(other.slug)));
   const ru = locale === "ru";
   const chanceA = snapshot.aiPickFighterId ? modelChance(snapshot.aiWinChanceA, "A") : null;
@@ -188,6 +190,7 @@ export default async function FightPredictionPage({
     url: pageUrl,
     inLanguage: locale === "ru" ? "ru-RU" : "en-US",
     date: fight.event.date,
+    dateOnly: true,
     venue: fight.event.venue,
     city: fight.event.city,
     status: fight.event.status,
@@ -217,7 +220,7 @@ export default async function FightPredictionPage({
           description: prediction.metaDescription,
           image: [predictionImage],
           datePublished: snapshot.generatedAt.toISOString(),
-          dateModified: snapshot.updatedAt.toISOString(),
+          dateModified: (fight.status === "completed" && fight.updatedAt > snapshot.updatedAt ? fight.updatedAt : snapshot.updatedAt).toISOString(),
           mainEntityOfPage: pageUrl,
           url: pageUrl,
           inLanguage: locale === "ru" ? "ru-RU" : "en-US",

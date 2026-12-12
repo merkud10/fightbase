@@ -11,7 +11,8 @@ import { Breadcrumbs } from "@/components/breadcrumbs";
 import { buildFighterStatRows, FighterNextFight, FighterWhereNext } from "@/components/fighter-next-fight";
 import { JsonLd } from "@/components/json-ld";
 import { FighterPoster } from "@/components/fighter-poster";
-import { fightOutcome, winBreakdown } from "@/lib/fighter-profile";
+import { boutDate } from "@/lib/bout-seo";
+import { currentRun, fightOutcome, winBreakdown } from "@/lib/fighter-profile";
 import { getArticleHref } from "@/lib/article-routes";
 import { getFighterPageData, getUfcOfficialRankingLinks, getUfcRankingSnapshot, resolveFighterSlugAlias } from "@/lib/db";
 import { buildFighterSeo, findFighterRanking } from "@/lib/fighter-seo";
@@ -371,12 +372,12 @@ async function resolveFighterSeo(data: NonNullable<Awaited<ReturnType<typeof get
     ranking,
     nextFight:
       nextFight && opponent
-        ? { opponentName: getDisplayName(opponent, locale), eventName: nextFight.event.name, dateLabel: formatDate(nextFight.event.date, locale) }
+        ? { opponentName: getDisplayName(opponent, locale), eventName: nextFight.event.name, shortDate: boutDate(nextFight.event.date), dateLabel: locale === "ru" ? boutDate(nextFight.event.date, true) : formatDate(nextFight.event.date, locale) }
         : null,
     lastFight: lastFight
       ? {
           opponentName: cleanOpponentName(locale === "ru" ? lastFight.opponentNameRu ?? lastFight.opponentName : lastFight.opponentName),
-          result: lastFight.result,
+          result: fightOutcome(lastFight.result, locale).label,
           dateLabel: formatDate(lastFight.date, locale)
         }
       : null,
@@ -400,7 +401,6 @@ export async function generateMetadata({
   }
 
   const { fighter } = data;
-  const title = fighter.nameRu ? `${fighter.nameRu} (${fighter.name})` : fighter.name;
   const seo = await resolveFighterSeo(data, locale);
   const description = seo.description;
 
@@ -413,7 +413,7 @@ export async function generateMetadata({
     },
     openGraph: {
       type: "profile",
-      title: locale === "ru" ? `${title}: профиль бойца UFC` : `${title}: UFC fighter profile`,
+      title: seo.title,
       description,
       url: localizePath(`/fighters/${fighter.slug}`, locale),
       images: [
@@ -425,7 +425,7 @@ export async function generateMetadata({
     },
     twitter: {
       card: "summary_large_image",
-      title: locale === "ru" ? `${title}: профиль бойца UFC` : `${title}: UFC fighter profile`,
+      title: seo.title,
       description,
       images: [ogImageUrl(fighter.photoUrl)]
     }
@@ -499,6 +499,9 @@ export default async function FighterPage({
   const country = formatCountry(fighter.country, locale);
 
   const hasVitals = Boolean(fighter.age || fighter.heightCm || fighter.reachCm || country || fighter.team);
+  const latest = profileRecentFights[0];
+  const run = currentRun(profileRecentFights);
+  const movement = seo.ranking?.change;
   const hasProfileRecentFights = profileRecentFights.length > 0;
   const statRows = buildFighterStatRows(methods.length ? {
     ...fighter, winsByKnockout: null, winsBySubmission: null, winsByDecision: null
@@ -554,6 +557,29 @@ export default async function FighterPage({
           predictionPath={nextFight.predictionSnapshot && nextFight.slug ? `/predictions/${nextFight.event.slug}/${nextFight.slug}` : null}
         />
       ) : null}
+
+      {locale === "ru" && (latest || movement) && (
+        <section className="athlete-summary" aria-label="Последние результаты">
+          {latest && (
+            <a href={`#bout-${latest.id}`}>
+              <span>Последний бой · {formatDate(latest.date, locale)}</span>
+              <strong>{cleanOpponentName(latest.opponentNameRu ?? latest.opponentName)} · {fightOutcome(latest.result, locale).label} ↘</strong>
+            </a>
+          )}
+          {run && (
+            <div>
+              <span>Серия по доступной истории</span>
+              <strong>{run.tone === "win" ? "Побед подряд" : "Поражений подряд"} · {run.count}</strong>
+            </div>
+          )}
+          {movement && (
+            <div>
+              <span>Изменение в рейтинге UFC</span>
+              <strong>{movement.direction === "new" ? "Вход в рейтинг" : (movement.direction === "up" ? "↑ " : "↓ ") + movement.delta}</strong>
+            </div>
+          )}
+        </section>
+      )}
 
       {methods.length > 0 && (
         <section className="athlete-wins">

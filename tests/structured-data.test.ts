@@ -149,3 +149,9 @@ test("buildTrailBreadcrumbJsonLd не сдваивает слэш, когда si
 
   assert.equal(jsonLd.itemListElement[0]?.item, "https://fightbase.ru/ru");
 });
+
+test("individual bouts without a known start have no invented time or duration", () => {
+  const bout = buildSportsEventJsonLd({ ...baseInput, city: "Las Vegas", venue: "APEX", dateOnly: true });
+  assert.equal(bout?.startDate, "2026-08-16");
+  assert.ok(bout && !("endDate" in bout));
+});

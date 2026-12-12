@@ -6,14 +6,15 @@
 import { findRankingDivision } from "@/lib/ranking-divisions";
 import { formatWeightClass } from "@/lib/display";
 import type { Locale } from "@/lib/locale-config";
-import { isPoundForPoundRankingGroup } from "@/lib/ufc-rankings";
+import { shortEventName } from "@/lib/bout-seo";
+import { isPoundForPoundRankingGroup, parseRankChange, type RankChange } from "@/lib/ufc-rankings";
 
-export type FighterRanking = { division: string; rank: number; champion: boolean };
+export type FighterRanking = { division: string; rank: number; champion: boolean; change?: RankChange };
 
 type RankingGroupLike = {
   title: string;
   champion: { name: string; officialSlug: string };
-  rows: ReadonlyArray<{ rank: number; name: string; officialSlug: string }>;
+  rows: ReadonlyArray<{ rank: number; badge?: string | null; name: string; officialSlug: string }>;
 };
 
 // Позиция бойца в дивизионном рейтинге по снимку UFC. P4P пропускаем: это не
@@ -32,7 +33,8 @@ export function findFighterRanking(
     }
     for (const row of group.rows) {
       if (resolveSlug(row.officialSlug, row.name) === localSlug) {
-        return { division: group.title, rank: row.rank, champion: false };
+        const change = parseRankChange(row.badge);
+        return { division: group.title, rank: row.rank, champion: false, ...(change ? { change } : {}) };
       }
     }
   }
@@ -89,7 +91,7 @@ export type FighterSeoInput = {
     status: string;
   };
   ranking: FighterRanking | null;
-  nextFight: { opponentName: string; eventName: string; dateLabel: string } | null;
+  nextFight: { opponentName: string; eventName: string; shortDate?: string; dateLabel: string } | null;
   lastFight: { opponentName: string; result: string; dateLabel: string } | null;
   locale: Locale;
 };
@@ -105,10 +107,13 @@ export function buildFighterSeo({ fighter, ranking, nextFight, lastFight, locale
   const nickname = fighter.nickname?.trim() || null;
   const country = fighter.country?.trim() || null;
 
+  const brief = record?.replace(/^(\d+-\d+)-0$/, "$1");
+  const upcoming = nextFight && `${displayName} — следующий бой ${nextFight.shortDate ?? nextFight.dateLabel} · ${nextFight.opponentName}`;
+  const facts = [brief && "рекорд " + brief, lastFight && "последний бой"].filter(Boolean);
   const title = ru
-    ? record
-      ? `${fullName}: рекорд ${record}, статистика и бои UFC`
-      : `${fullName}: статистика и бои UFC`
+    ? upcoming
+      ? upcoming + (brief && upcoming.length + brief.length <= 61 ? ", рекорд " + brief : "")
+      : displayName + " — " + (facts.length ? facts.join(", ") + " и " : "") + "статистика UFC"
     : record
       ? `${fullName}: UFC record ${record}, stats and fights`
       : `${fullName}: UFC record, stats and fights`;
@@ -132,14 +137,14 @@ export function buildFighterSeo({ fighter, ranking, nextFight, lastFight, locale
         : // У записи без весовой категории не оставляем висящую запятую («боец UFC, .»).
           `боец UFC${country ? ` (${country})` : ""}${weightClass ? `, ${weightClass.toLowerCase()}` : ""}`;
     const tail = [record ? `рекорд ${record}` : null, fighter.age ? ageLabel(fighter.age, "ru") : null].filter(Boolean).join(", ");
-    lead.push(`${who} — ${role}${tail ? `, ${tail}` : ""}.`);
     if (nextFight) {
-      lead.push(`Следующий бой: ${nextFight.opponentName}, ${nextFight.eventName}, ${nextFight.dateLabel}.`);
+      lead.push(`Следующий бой: ${nextFight.opponentName}, ${shortEventName(nextFight.eventName)}, ${nextFight.dateLabel}.`);
     } else if (lastFight) {
       // Имя соперника не склоняем: «поражение, Шон О'Мэлли» вместо «от Шон О'Мэлли».
       lead.push(`Последний бой: ${lastFight.opponentName}, ${lastFight.result.toLowerCase()}, ${lastFight.dateLabel}.`);
     }
-    lead.push("Статистика UFC, последние бои, параметры и прогнозы FightBase.");
+    lead.push(`${who} — ${role}${tail ? `, ${tail}` : ""}.`);
+    if (!nextFight && !lastFight) lead.push("Профиль и статистика UFC на FightBase.");
   } else {
     const who = `${fighter.name}${nickname ? ` "${nickname}"` : ""}`;
     const division = weightClass ? `${weightClass.toLowerCase()} ` : "";
