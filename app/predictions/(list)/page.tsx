@@ -7,6 +7,7 @@ import { JsonLd } from "@/components/json-ld";
 import { PageHero } from "@/components/page-hero";
 import { TelegramPicksCta } from "@/components/telegram-picks-cta";
 import { getPredictionAccuracy, getPredictionsPageData } from "@/lib/db";
+import { nextCardLabel } from "@/lib/event-seo";
 import { isPickPending, pickPendingText } from "@/lib/event-picks";
 import { PredictionStatsPanel } from "@/components/prediction-stats-panel";
 import { tabEventLabel } from "@/lib/prediction-chart";
@@ -19,7 +20,11 @@ import { buildPageMetadata } from "@/lib/page-metadata";
 import { getSiteUrl } from "@/lib/site";
 import { buildTrailBreadcrumbJsonLd } from "@/lib/structured-data";
 
-export const revalidate = 86400;
+export const revalidate = 3600;
+
+function hasPrediction(fight: { predictionSnapshot: unknown; slug: string | null }) {
+  return Boolean(fight.predictionSnapshot && fight.slug?.trim());
+}
 
 
 function hasUsablePhoto(url?: string | null) {
@@ -34,10 +39,14 @@ function hasUsablePhoto(url?: string | null) {
 export async function generateMetadata(): Promise<Metadata> {
   const locale = await getLocale();
 
+  const next = locale === "ru"
+    ? nextCardLabel((await getPredictionsPageData()).find((event) => event.fights.some(hasPrediction)))
+    : null;
   return buildPageMetadata({
     locale,
     path: "/predictions",
-    title: locale === "ru" ? "Прогнозы на бои UFC: ближайшие турниры, пики и точность" : "UFC fight predictions: upcoming cards, picks and accuracy",
+    title: locale !== "ru" ? "UFC fight predictions: upcoming cards, picks and accuracy"
+      : next ? `Прогнозы на бои ${next}` : "Прогнозы на бои UFC и точность прогнозов",
     description:
       locale === "ru"
         ? "Прогнозы на бои UFC (ЮФС) на сегодня и ближайшие турниры: пик ИИ-модели FightBase и проценты по каждому бою, разбор матчапа, открытая история точности."
@@ -53,7 +62,7 @@ export default async function PredictionsPage() {
   const collectionUrl = new URL(localizePath("/predictions", locale), siteUrl).toString();
   const eventsWithSnapshots = events.map((event) => ({
     ...event,
-    fights: event.fights.filter((fight) => fight.predictionSnapshot && fight.slug?.trim())
+    fights: event.fights.filter(hasPrediction)
   })).filter((event) => event.fights.length > 0);
   const breadcrumbItems = [
     { label: locale === "ru" ? "Главная" : "Home", href: "/" },

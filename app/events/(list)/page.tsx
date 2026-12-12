@@ -10,6 +10,7 @@ import { PageHero } from "@/components/page-hero";
 import { Pagination } from "@/components/pagination";
 import { getEventsPageData, getScheduleHubData } from "@/lib/db";
 import { formatEventLocation, formatFightMethod, formatWeightClass, getDisplayName } from "@/lib/display";
+import { nextCardLabel } from "@/lib/event-seo";
 import { buildScheduleRows } from "@/lib/event-schedule";
 import { formatCardTime } from "@/lib/event-time";
 import { formatWinnerlessFightResult, getMainEventFight, sortFightsForCard } from "@/lib/fight-card";
@@ -33,8 +34,10 @@ export async function generateMetadata({ searchParams }: EventsPageProps): Promi
   const localizedUrl = localizePath("/events", locale);
 
   const year = new Date().getFullYear();
-  const title =
-    locale === "ru" ? `Расписание UFC (ЮФС) ${year}: ближайшие турниры, даты и время по Москве` : `UFC ${year} event schedule`;
+  const next = locale === "ru" && !hasFilters ? nextCardLabel((await getScheduleHubData()).upcoming[0]) : null;
+  const title = locale !== "ru" ? `UFC ${year} event schedule`
+    : next ? `Расписание ${next}`
+    : `Расписание UFC (ЮФС) ${year}: ближайшие турниры и время по Москве`;
   const description =
     locale === "ru"
       ? `Расписание турниров UFC (ЮФС) на ${year} год: все ближайшие турниры одной таблицей — даты, главные бои, начало основного карда по Москве, полные карды с прогнозами FightBase и результаты последних турниров.`

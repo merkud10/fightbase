@@ -2,6 +2,7 @@
 import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
+import { hasFighterSlug } from "@/lib/fighter-history-links";
 import { notFound, permanentRedirect } from "next/navigation";
 
 export const revalidate = 3600;
@@ -538,6 +539,7 @@ export default async function FighterPage({
 
       {nextFight && nextFightOpponent && nextFightDateLabel ? (
         <FighterNextFight
+          fighterSlug={fighter.slug}
           locale={locale}
           opponent={{ name: getDisplayName(nextFightOpponent, locale), slug: nextFightOpponent.slug, record: nextFightOpponent.record }}
           dateLabel={nextFightDateLabel}
@@ -587,7 +589,7 @@ export default async function FighterPage({
                                 locale === "ru"
                                   ? cleanOpponentName(fight.opponentNameRu ?? fight.opponentName)
                                   : cleanOpponentName(fight.opponentName);
-                              return fight.opponentSlug ? (
+                              return hasFighterSlug(fight.opponentSlug) ? (
                                 <Link href={localizePath(`/fighters/${fight.opponentSlug}`, locale)}>{label}</Link>
                               ) : (
                                 label

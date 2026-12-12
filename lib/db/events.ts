@@ -188,7 +188,7 @@ export const getEventPageData = cache(async function getEventPageData(slug: stri
   };
 });
 
-export async function getPredictionsPageData() {
+export const getPredictionsPageData = cache(async function getPredictionsPageData() {
   const events = await prisma.event.findMany({
     where: {
       status: {
@@ -220,7 +220,7 @@ export async function getPredictionsPageData() {
     ...event,
     fights: sortFightsForCard(event.fights)
   }));
-}
+});
 
 // Сводка точности по завершённым боям со снапшотами: пик = боец с большим
 // процентом, судим только чистые победы (win + winnerFighterId).
@@ -765,8 +765,8 @@ export const getPredictionFightsForFighters = cache(async function getPrediction
       fighterBId: true,
       winnerFighterId: true,
       event: { select: { slug: true, name: true, date: true } },
-      fighterA: { select: { id: true, name: true, nameRu: true } },
-      fighterB: { select: { id: true, name: true, nameRu: true } },
+      fighterA: { select: { id: true, slug: true, name: true, nameRu: true } },
+      fighterB: { select: { id: true, slug: true, name: true, nameRu: true } },
       predictionSnapshot: { select: { percentA: true, percentB: true, aiPickFighterId: true } }
     }
   });

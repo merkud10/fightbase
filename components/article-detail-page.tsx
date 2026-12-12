@@ -2,6 +2,8 @@ import type { ArticleCategory } from "@prisma/client";
 import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
+import { buildPairSlug } from "@/lib/compare-pairs";
+import { isPlaceholderFightSlug } from "@/lib/sitemap-entries";
 import { notFound, permanentRedirect } from "next/navigation";
 
 import { AdSlot } from "@/components/ad-slot";
@@ -377,6 +379,11 @@ export async function ArticleDetailPage({
                         {displayName(fight.fighterA)} — {displayName(fight.fighterB)}
                       </Link>
                       <span>{details.join(" · ")}</span>
+                      {!isPlaceholderFightSlug(fight.slug) ? (
+                        <Link href={localizePath(`/compare/${buildPairSlug(fight.fighterA.slug, fight.fighterB.slug)}`, locale)}>
+                          {locale === "ru" ? "Сравнить бойцов" : "Compare fighters"}
+                        </Link>
+                      ) : null}
                     </li>
                   );
                 })}

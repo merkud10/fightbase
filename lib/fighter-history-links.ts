@@ -1,3 +1,7 @@
+export function hasFighterSlug(slug: string | null | undefined): slug is string {
+  return Boolean(slug?.trim() && !/^(null|undefined)$/i.test(slug.trim()));
+}
+
 type HistoryEntry = { date: Date; opponentSlug: string | null };
 type FightCandidate = {
   fighterAId: string;
@@ -14,7 +18,7 @@ type FightCandidate = {
 // Date-only history and event timestamps must share the same UTC calendar day.
 export function resolveFighterHistoryLinks(entry: HistoryEntry, fighterId: string, fights: FightCandidate[]) {
   const empty = { eventSlug: null, predictionSlug: null };
-  if (!entry.opponentSlug || !Number.isFinite(entry.date.getTime())) return empty;
+  if (!hasFighterSlug(entry.opponentSlug) || !Number.isFinite(entry.date.getTime())) return empty;
   const day = entry.date.toISOString().slice(0, 10);
   const matches = fights.filter((fight) => {
     const opponent = fight.fighterAId === fighterId ? fight.fighterB

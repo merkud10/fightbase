@@ -62,7 +62,10 @@ export async function generateMetadata({ params }: DivisionPageProps): Promise<M
     .slice(0, 3)
     .map((row) => `${row.rank}. ${name(row.officialSlug, row.name)}`)
     .join(", ");
-  const title = pageTitle(division);
+  const updated = data.snapshot.sourceUpdatedAt?.toLocaleDateString("ru-RU", {
+    day: "numeric", month: "long", timeZone: "UTC"
+  });
+  const title = updated ? `Рейтинг UFC ${division.ruIn} на ${updated}` : pageTitle(division);
   const description = division.poundForPound
     ? `Официальный рейтинг UFC ${division.ruIn}: ${top} и остальной топ-15 с профилями, рекордами и ближайшими боями.`
     : `Официальный рейтинг UFC ${division.ruIn}: чемпион ${name(group.champion.officialSlug, group.champion.name)}, ${top} и весь топ-15 с рекордами и ближайшими боями. Обновляется после каждого турнира.`;

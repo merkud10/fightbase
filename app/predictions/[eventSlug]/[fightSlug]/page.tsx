@@ -8,6 +8,7 @@ import { CardPredictionsList } from "@/components/card-predictions-list";
 import { JsonLd } from "@/components/json-ld";
 import { PageHero } from "@/components/page-hero";
 import { getArticleHref } from "@/lib/article-routes";
+import { findRankingDivision } from "@/lib/ranking-divisions";
 import { buildPairSlug } from "@/lib/compare-pairs";
 import {
   getFightPredictionPageData,
@@ -170,6 +171,7 @@ export default async function FightPredictionPage({
   }
 
   const { fight, snapshot, relatedArticles, relatedPredictionArticles, fightPredictionArticle, cardFights } = data;
+  const division = findRankingDivision(fight.weightClass);
   const prediction = getSnapshotContent(snapshot, locale);
   const fighterAPercent = snapshot.percentA;
   const fighterBPercent = snapshot.percentB;
@@ -633,6 +635,13 @@ export default async function FightPredictionPage({
               <li>
                 <Link href={localizePath(`/fighters/${fight.fighterB.slug}`, locale)}>{fighterBName}</Link>
               </li>
+              {division ? (
+                <li>
+                  <Link href={localizePath(`/rankings/${division.slug}`, locale)}>
+                    {locale === "ru" ? `Рейтинг UFC ${division.ruIn}` : `UFC ${division.enTitle} rankings`}
+                  </Link>
+                </li>
+              ) : null}
               <li>
                 <Link href={localizePath(`/events/${fight.event.slug}`, locale)}>{fight.event.name}</Link>
               </li>

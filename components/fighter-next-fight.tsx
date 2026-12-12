@@ -1,6 +1,9 @@
 import Link from "next/link";
 
 import { MetrikaInternalLink } from "@/components/metrika-goal-link";
+import { buildPairSlug } from "@/lib/compare-pairs";
+import { hasFighterSlug } from "@/lib/fighter-history-links";
+import { isPlaceholderFightSlug } from "@/lib/sitemap-entries";
 import { localizePath } from "@/lib/locale-path";
 import { findRankingDivision } from "@/lib/ranking-divisions";
 
@@ -8,6 +11,7 @@ type Locale = "ru" | "en";
 
 export type FighterNextFightProps = {
   locale: Locale;
+  fighterSlug?: string;
   opponent: { name: string; slug: string; record?: string | null };
   dateLabel: string;
   event: { name: string; slug: string };
@@ -19,8 +23,9 @@ export type FighterNextFightProps = {
 // таких посетителей уходили с первой страницы: следующий бой стоял одной серой
 // строкой, где ссылка на прогноз не отличалась от текста. Здесь это отдельный
 // блок с соперником в заголовке и ссылкой-действием.
-export function FighterNextFight({ locale, opponent, dateLabel, event, predictionPath }: FighterNextFightProps) {
+export function FighterNextFight({ locale, fighterSlug, opponent, dateLabel, event, predictionPath }: FighterNextFightProps) {
   const ru = locale === "ru";
+  const knownOpponent = hasFighterSlug(opponent.slug) && !isPlaceholderFightSlug(opponent.slug);
   const eventHref = localizePath(`/events/${event.slug}`, locale);
   return (
     <section className="fighter-next" aria-label={ru ? "Следующий бой" : "Next fight"}>
@@ -28,7 +33,7 @@ export function FighterNextFight({ locale, opponent, dateLabel, event, predictio
       <p className="fighter-next-title">
         {/* «vs», а не «против»: склонять имена нечем, а «против Карлос Улберг» — ошибка. */}
         <span className="fighter-next-vs">vs</span>{" "}
-        <Link href={localizePath(`/fighters/${opponent.slug}`, locale)}>{opponent.name}</Link>
+        {knownOpponent ? <Link href={localizePath(`/fighters/${opponent.slug}`, locale)}>{opponent.name}</Link> : opponent.name}
         {opponent.record ? <span className="fighter-next-record"> {opponent.record}</span> : null}
       </p>
       <p className="fighter-next-meta">
@@ -39,6 +44,11 @@ export function FighterNextFight({ locale, opponent, dateLabel, event, predictio
           <MetrikaInternalLink href={localizePath(predictionPath, locale)} goal="fighter_prediction_click" className="action-link">
             {ru ? "Разбор и прогноз на бой →" : "Breakdown and prediction →"}
           </MetrikaInternalLink>
+        ) : null}
+        {knownOpponent && hasFighterSlug(fighterSlug) && fighterSlug !== opponent.slug ? (
+          <Link className="fighter-next-secondary" href={localizePath(`/compare/${buildPairSlug(fighterSlug, opponent.slug)}`, locale)}>
+            {ru ? "Сравнить бойцов" : "Compare fighters"}
+          </Link>
         ) : null}
         <MetrikaInternalLink href={eventHref} goal="fighter_event_click" className={predictionPath ? "fighter-next-secondary" : "action-link"}>
           {ru ? "Весь кард и время по Москве" : "Full card and start times"}

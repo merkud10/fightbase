@@ -30,35 +30,39 @@ function tokens(slug: string) {
   );
 }
 
-// Среди боёв турнира ищет тот, чей слаг делит со старым не меньше двух
-// значимых токенов (обычно фамилии обоих бойцов). Ничья по счёту — отказ:
-// лучше отправить на страницу турнира, чем на чужой бой.
+// Участники могут поменяться местами. Совпадения имени и фамилии
+// одного бойца недостаточно, если ему заменили соперника.
+function matchSide(oldName = "", newName = "") {
+  if (!oldName || !newName) return 0;
+  if (oldName === newName) return 1 + tokens(oldName).size;
+  const before = [...tokens(oldName)];
+  const after = [...tokens(newName)];
+  // Одно общее имя (jose-henrique и jose-souza) не подтверждает личность.
+  if (!before.length || before.at(-1) !== after.at(-1)) return 0;
+  if (before.length === 2 && after.length === 2 && before[0] !== after[0]) return 0;
+  return before.filter((part) => after.includes(part)).length;
+}
+
 export function pickFightSlugByTokens(oldFightSlug: string, candidateSlugs: readonly string[]): string | null {
-  const wanted = tokens(oldFightSlug);
-  if (wanted.size === 0) {
-    return null;
-  }
-  let best: { slug: string; score: number } | null = null;
-  let tie = false;
-  for (const candidate of candidateSlugs) {
-    if (candidate === oldFightSlug) {
-      return candidate;
-    }
-    let score = 0;
-    for (const token of tokens(candidate)) {
-      if (wanted.has(token)) {
-        score += 1;
-      }
-    }
-    if (!best || score > best.score) {
-      best = { slug: candidate, score };
-      tie = false;
-    } else if (score === best.score) {
-      tie = true;
+  if (candidateSlugs.includes(oldFightSlug)) return oldFightSlug;
+  const pair = oldFightSlug.split("-vs-");
+  if (pair.length !== 2) return null;
+  let best = 0;
+  let result: string | null = null;
+  for (const slug of candidateSlugs) {
+    const sides = slug.split("-vs-");
+    if (sides.length !== 2) continue;
+    const score = Math.max(...[0, 1].map((i) => {
+      const first = matchSide(pair[0], sides[i]);
+      const second = matchSide(pair[1], sides[1 - i]);
+      return first && second ? first + second : 0;
+    }));
+    if (score > best) {
+      best = score;
+      result = slug;
+    } else if (score === best) {
+      result = null;
     }
   }
-  if (!best || tie || best.score < 2) {
-    return null;
-  }
-  return best.slug;
+  return result;
 }

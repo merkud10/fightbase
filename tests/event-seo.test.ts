@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { buildCardHighlights, buildEventSeoName, buildUpcomingEventHeading, buildUpcomingEventTitle,isRealMainEvent, surname } from "../lib/event-seo";
+import { buildCardHighlights, buildEventSeoName, buildUpcomingEventHeading, buildUpcomingEventTitle, nextCardLabel, isRealMainEvent, surname } from "../lib/event-seo";
 
 const real = { a: { slug: "ciryl-gane", name: "Сирил Ган" }, b: { slug: "josh-hokit", name: "Джош Хокит" } };
 const tba = { a: { slug: "opponent-tba", name: "Opponent TBA" }, b: { slug: "tba", name: "TBA" } };
@@ -52,4 +52,16 @@ test("в описание идут пары карда без заглушек T
   const pereira = { a: { slug: "sergei-pavlovich", name: "Сергей Павлович" }, b: { slug: "alex-pereira", name: "Алекс Перейра" } };
   assert.deepEqual(buildCardHighlights([pereira, tba, real, null, pereira, real]), ["Павлович — Перейра", "Ган — Хокит", "Павлович — Перейра"]);
   assert.deepEqual(buildCardHighlights([tba, null]), []);
+});
+
+test("hub metadata names the scheduled main event and omits placeholders", () => {
+  const now = new Date("2026-12-12T00:00:00Z");
+  const event = { name: "UFC 335: Gane vs Hokit", date: new Date("2026-12-13T00:00:00Z") };
+  const fight = { isMainEvent: true, fighterA: { ...real.a, nameRu: null }, fighterB: { ...real.b, nameRu: null } };
+  assert.equal(nextCardLabel({ ...event, fights: [fight] }, now), "UFC 335 Ган — Хокит, 13 декабря");
+  assert.equal(nextCardLabel({ ...event, fights: [{ ...fight, fighterB: { ...tba.b, nameRu: null } }] }, now), "UFC 335, 13 декабря");
+  assert.equal(nextCardLabel({ ...event, name: "UFC Fight Night", fights: [] }, now), "UFC, 13 декабря");
+  assert.equal(nextCardLabel({ ...event, fights: [fight] }, new Date("2026-12-20")), null);
+  assert.equal(nextCardLabel({ ...event, name: "UFC Fight Night", fights: [fight] }, now), "UFC: Ган — Хокит, 13 декабря");
+  assert.equal(nextCardLabel(), null);
 });

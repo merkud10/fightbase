@@ -76,3 +76,26 @@ export function buildCardHighlights(fights: MainEvent[], limit = 3) {
     .slice(0, limit)
     .map((fight) => `${surname(fight.a.name)} — ${surname(fight.b.name)}`);
 }
+
+type HubFighter = { slug: string; name: string; nameRu: string | null };
+type HubEvent = {
+  name: string;
+  date: Date;
+  fights: readonly { isMainEvent: boolean; fighterA: HubFighter; fighterB: HubFighter }[];
+};
+
+// Дата турнира хранится как календарная дата UTC, как и в таблице расписания.
+export function nextCardLabel(event?: HubEvent, now = new Date()) {
+  // При задержке синхронизации вчерашний кард может ещё идти, но более
+  // старые события нельзя рекламировать в поиске как ближайшие.
+  if (!event || event.date.getTime() < now.getTime() - 48 * 60 * 60 * 1000) return null;
+  const date = event.date.toLocaleDateString("ru-RU", { day: "numeric", month: "long", timeZone: "UTC" });
+  const number = event.name.match(/^UFC\s+\d+\b/i)?.[0];
+  const fight = event.fights.find((item) => item.isMainEvent);
+  const side = (fighter: HubFighter) => ({ slug: fighter.slug, name: fighter.nameRu || fighter.name });
+  const main = fight ? { a: side(fight.fighterA), b: side(fight.fighterB) } : null;
+  const pair = isRealMainEvent(main) ? surname(main.a.name) + " — " + surname(main.b.name) : null;
+  const label = [number, pair].filter(Boolean).join(" ");
+  if (!label) return `UFC, ${date}`;
+  return number ? `${label}, ${date}` : `UFC: ${label}, ${date}`;
+}

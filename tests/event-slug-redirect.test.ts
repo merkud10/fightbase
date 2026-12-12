@@ -31,3 +31,10 @@ test("pickFightSlugByTokens refuses weak or ambiguous matches", () => {
   assert.equal(pickFightSlugByTokens("julia-polastri-vs-a-b", ["julia-polastri-vs-x-y", "julia-polastri-vs-z-w"]), null);
   assert.equal(pickFightSlugByTokens("dan-hooker-vs-salahdine-parnasse", ["dan-hooker-vs-salahdine-parnasse"]), "dan-hooker-vs-salahdine-parnasse");
 });
+
+test("a replacement opponent must not inherit the removed prediction", () => {
+  assert.equal(pickFightSlugByTokens("israel-adesanya-vs-shara-magomedov", ["israel-adesanya-vs-roman-kopylov"]), null);
+  assert.equal(pickFightSlugByTokens("jonny-parsons-vs-jose-henrique", ["jonny-parsons-vs-jose-souza"]), null);
+  assert.equal(pickFightSlugByTokens("damian-pinas-vs-baisangur-susurkaev", ["chris-ewert-vs-damian-pinas"]), null);
+  assert.equal(pickFightSlugByTokens("dan-hooker-vs-axel-sola", ["axel-sola-vs-dan-hooker"]), "axel-sola-vs-dan-hooker");
+});

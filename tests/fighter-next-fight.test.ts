@@ -72,3 +72,15 @@ test("stat rows keep only known values, so a newcomer gets no wall of dashes", a
     { label: "Среднее время боя", value: "13:43" }
   ]);
 });
+
+test("next fight uses canonical pair order and skips unresolved opponents", async () => {
+  const { FighterNextFight } = await load();
+  const render = (slug: string) => renderToStaticMarkup(React.createElement(FighterNextFight, {
+    locale: "ru", fighterSlug: "roman-kopylov", opponent: { name: "Соперник", slug },
+    dateLabel: "13 декабря", event: { name: "UFC 335", slug: "ufc-335" }, predictionPath: null
+  }));
+  assert.match(render("israel-adesanya"), /href="\/ru\/compare\/israel-adesanya-vs-roman-kopylov"/);
+  for (const slug of ["null", "undefined", "opponent-tba", ""]) {
+    assert.doesNotMatch(render(slug), /\/fighters\/|\/compare\//);
+  }
+});
