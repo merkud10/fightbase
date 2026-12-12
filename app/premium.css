@@ -8,7 +8,7 @@
 
 .site-header .brand-logo {
   flex: none;
-  width: 48px;
+  width: 54px;
   height: auto;
 }
 
@@ -36,7 +36,7 @@
 
 @media (max-width: 790px) {
   .site-header .brand { font-size: 24px; }
-  .site-header .brand-logo { width: 38px; }
+  .site-header .brand-logo { width: 43px; }
   body:has(.mobile-dock) { padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
   html:has(.mobile-dock) { scroll-padding-bottom: calc(70px + env(safe-area-inset-bottom)); }
   .header-navigation-panel { max-height: calc(100dvh - 128px - env(safe-area-inset-bottom)); }

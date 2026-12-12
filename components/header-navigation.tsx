@@ -70,7 +70,7 @@ export function HeaderNavigation({
       <header className="site-header">
         <div className="container site-header-inner">
           <Link href={homeHref} className="brand">
-            <Image className="brand-logo" src="/icon.png" alt="" width={48} height={48} priority />
+            <Image className="brand-logo" src="/icon.png" alt="" width={54} height={54} priority />
             <span>Fight<span className="brand-accent">Base</span></span>
           </Link>
 
