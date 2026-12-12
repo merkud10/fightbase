@@ -15,7 +15,7 @@ export type CardPredictionFight = FightCardSortable & {
   fighterBId: string;
   fighterA: { id: string };
   fighterB: { id: string };
-  predictionSnapshot: { aiPickFighterId: string | null; percentA: number; percentB: number } | null;
+  predictionSnapshot: { aiWinChanceA?: number | null; aiPickFighterId: string | null; percentA: number; percentB: number } | null;
 };
 
 export type CardPredictionState =

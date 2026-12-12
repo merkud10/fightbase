@@ -654,7 +654,7 @@ export const getFightPredictionPageData = cache(async function getFightPredictio
       fighterBId: true,
       fighterA: { select: { id: true, slug: true, name: true, nameRu: true } },
       fighterB: { select: { id: true, slug: true, name: true, nameRu: true } },
-      predictionSnapshot: { select: { aiPickFighterId: true, percentA: true, percentB: true } }
+      predictionSnapshot: { select: { aiPickFighterId: true, aiWinChanceA: true, percentA: true, percentB: true } }
     }
   });
 

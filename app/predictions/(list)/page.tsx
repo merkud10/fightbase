@@ -8,7 +8,7 @@ import { PageHero } from "@/components/page-hero";
 import { TelegramPicksCta } from "@/components/telegram-picks-cta";
 import { getPredictionAccuracy, getPredictionsPageData } from "@/lib/db";
 import { nextCardLabel } from "@/lib/event-seo";
-import { isPickPending, pickPendingText } from "@/lib/event-picks";
+import { modelChance, isPickPending, pickPendingText } from "@/lib/event-picks";
 import { PredictionStatsPanel } from "@/components/prediction-stats-panel";
 import { tabEventLabel } from "@/lib/prediction-chart";
 import { formatEventLocation, formatWeightClass, getDisplayName } from "@/lib/display";
@@ -213,8 +213,12 @@ export default async function PredictionsPage() {
                 const fighterBName = getDisplayName(fight.fighterB, locale);
                 const snapshot = fight.predictionSnapshot;
                 const hasSnapshot = Boolean(snapshot);
-                const percentA = snapshot?.percentA ?? 0;
-                const percentB = snapshot?.percentB ?? 0;
+                const chance = snapshot?.aiPickFighterId ? modelChance(snapshot.aiWinChanceA, "A") : null;
+                const percentA = chance ?? snapshot?.percentA ?? 0;
+                const percentB = chance != null ? 100 - chance : snapshot?.percentB ?? 0;
+                const source = chance != null ? "FightBase"
+                  : snapshot?.source === "heuristic" ? (locale === "ru" ? "статистика" : "stats")
+                  : (locale === "ru" ? "коэф." : "odds");
 
                 const cardInner = (
                   <>
@@ -260,7 +264,7 @@ export default async function PredictionsPage() {
                         </div>
                         <div className="prediction-meter-scale">
                           <span>{percentA}%</span>
-                          <span className="prediction-meter-source">{locale === "ru" ? "прогноз" : "preview"}</span>
+                          <span className="prediction-meter-source">{source}</span>
                           <span>{percentB}%</span>
                         </div>
                       </div>

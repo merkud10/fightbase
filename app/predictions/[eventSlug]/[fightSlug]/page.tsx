@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
-import Image from "next/image";
+import { BoutFaces, ChanceBar } from "@/components/bout-faces";
+import { MetrikaInternalLink } from "@/components/metrika-goal-link";
+import { nextCardFight } from "@/lib/fight-card";
 import Link from "next/link";
 import { notFound, permanentRedirect } from "next/navigation";
 
@@ -17,10 +19,9 @@ import {
   resolvePredictionRedirect
 } from "@/lib/db";
 import { formatEventLocation, formatFightMethod, formatWeightClass, isUsablePhoto } from "@/lib/display";
-import { isPickPending, pickPendingText } from "@/lib/event-picks";
+import { modelChance, isPickPending, pickPendingText } from "@/lib/event-picks";
 import { resolveValuePick } from "@/lib/prediction-value";
 import { resolveAiPickVerdict, resolvePredictionVerdict } from "@/lib/prediction-verdict";
-import { getDisplayImageUrl } from "@/lib/image-proxy";
 import { getLocale } from "@/lib/i18n";
 import type { Locale } from "@/lib/locale-config";
 import { buildLocaleAlternates, localizePath } from "@/lib/locale-path";
@@ -67,15 +68,6 @@ function splitIntoParagraphs(text: string) {
   }
 
   return chunks;
-}
-
-function hasUsablePhoto(url?: string | null) {
-  return (
-    Boolean(url) &&
-    !/silhouette|logo_of_the_ultimate_fighting_championship|flag_of_|\/themes\/custom\/ufc\/assets\/img\//i.test(
-      String(url)
-    )
-  );
 }
 
 // Адрес из выдачи не должен превращаться в 404: снимок могли удалить после
@@ -173,8 +165,9 @@ export default async function FightPredictionPage({
   const { fight, snapshot, relatedArticles, relatedPredictionArticles, fightPredictionArticle, cardFights } = data;
   const division = findRankingDivision(fight.weightClass);
   const prediction = getSnapshotContent(snapshot, locale);
-  const fighterAPercent = snapshot.percentA;
-  const fighterBPercent = snapshot.percentB;
+  const next = nextCardFight(fight, cardFights.filter(other => !isPlaceholderFightSlug(other.slug)));
+  const ru = locale === "ru";
+  const chanceA = snapshot.aiPickFighterId ? modelChance(snapshot.aiWinChanceA, "A") : null;
   const showStatsCompare =
     fighterHasComparableStats(fight.fighterA) || fighterHasComparableStats(fight.fighterB);
   const sidebarPredictionLinks = fightPredictionArticle
@@ -214,7 +207,7 @@ export default async function FightPredictionPage({
   ];
 
   return (
-    <main className="container">
+    <main className="container bout-page">
       {fightEventJsonLd && <JsonLd data={fightEventJsonLd} />}
       <JsonLd
         data={{
@@ -248,32 +241,21 @@ export default async function FightPredictionPage({
       <Breadcrumbs items={breadcrumbItems} locale={locale} />
       <PageHero
         title={prediction.headline}
-        description={`${fight.event.promotion.shortName} · ${fight.event.name} · ${formatWeightClass(fight.weightClass, locale)}`}
+        description={formatWeightClass(fight.weightClass, locale)}
       />
 
-      <section className="prediction-hero-card">
-        <div className="prediction-hero-fighter">
-          {hasUsablePhoto(fight.fighterA.photoUrl) ? (
-            <Image
-              src={getDisplayImageUrl(String(fight.fighterA.photoUrl))}
-              alt={fighterAName}
-              className="prediction-hero-photo"
-              width={140}
-              height={220}
-              sizes="(max-width: 560px) 220px, (max-width: 960px) 120px, 140px"
-            />
-          ) : (
-            <div className="prediction-hero-photo prediction-hero-photo--placeholder">{fighterAName.charAt(0)}</div>
+      <section className="duel">
+        <BoutFaces fight={fight} locale={locale} featured />
+        <div className="duel-data">
+          <div className="chance-names"><span>{fighterAName}</span><span>{fighterBName}</span></div>
+          {chanceA != null && (
+            <ChanceBar label={ru ? "Модель FightBase" : "FightBase model"}
+              left={chanceA} right={100 - chanceA} />
           )}
-          <div>
-            <h3>{fighterAName}</h3>
-            <p className="copy">{fight.fighterA.record || "-"}</p>
-          </div>
-        </div>
-
-        <div className="prediction-hero-center">
-          <span className="prediction-label">{locale === "ru" ? "Фаворит" : "Favorite"}</span>
-          <strong>{prediction.pick}</strong>
+          <ChanceBar label={snapshot.source === "heuristic"
+            ? (ru ? "По статистике" : "Based on stats")
+            : (ru ? "По коэффициентам" : "Based on odds")}
+            left={snapshot.percentA} right={snapshot.percentB} />
           {(() => {
             if (isPickPending({ status: fight.status, predictionSnapshot: snapshot })) {
               return <p className="copy prediction-meter-caption"><strong>{pickPendingText(locale)}</strong></p>;
@@ -288,83 +270,49 @@ export default async function FightPredictionPage({
             if (!aiPickName) return null;
             const favoriteFighterId =
               snapshot.percentA >= snapshot.percentB ? fight.fighterAId : fight.fighterBId;
-            const againstOdds = snapshot.aiPickFighterId !== favoriteFighterId;
+            const againstOdds = snapshot.source === "odds" && snapshot.percentA !== snapshot.percentB && snapshot.aiPickFighterId !== favoriteFighterId;
             const valuePick = resolveValuePick({ ...snapshot, fighterAId: fight.fighterAId, fighterBId: fight.fighterBId });
             return (
               <>
                 <p className="copy prediction-meter-caption">
                   <strong>{locale === "ru" ? "Прогноз FightBase" : "FightBase pick"}: {aiPickName}</strong>
-                  {againstOdds ? (locale === "ru" ? " · против котировок" : " · against the odds") : null}
-                  {snapshot.aiPickReasonRu && locale === "ru" ? <> — {snapshot.aiPickReasonRu}</> : null}
+                  {againstOdds && <span>{ru ? "Против котировок. " : "Against the odds. "}</span>}
+                  {ru && snapshot.aiPickReasonRu}
                 </p>
-                {snapshot.aiWinChanceA != null ? (
+                {chanceA != null && snapshot.oddsAAtPick && snapshot.oddsBAtPick ? (
                   <p className="copy prediction-meter-caption">
-                    {locale === "ru" ? "Оценка модели" : "Model estimate"}: {fighterAName} {snapshot.aiWinChanceA}% · {fighterBName}{" "}
-                    {100 - snapshot.aiWinChanceA}%
-                    {snapshot.oddsAAtPick && snapshot.oddsBAtPick ? (
-                      valuePick ? (
-                        <>
-                          {" · "}
-                          <strong>{locale === "ru" ? "Ценный выбор" : "Value pick"}: {valuePick.side === "A" ? fighterAName : fighterBName}</strong>{" "}
-                          {locale === "ru"
-                            ? `(кэф ${valuePick.odds.toFixed(2)}, ожидаемая доходность +${Math.round(valuePick.edge * 100)}%)`
-                            : `(odds ${valuePick.odds.toFixed(2)}, expected return +${Math.round(valuePick.edge * 100)}%)`}
-                        </>
-                      ) : locale === "ru" ? (
-                        " · ценного выбора нет: линия близка к оценке модели"
-                      ) : (
-                        " · no value pick: the line is close to the model's estimate"
-                      )
-                    ) : null}
+                    {valuePick ? (
+                      <>
+                        <strong>{locale === "ru" ? "Ценный выбор" : "Value pick"}: {valuePick.side === "A" ? fighterAName : fighterBName}</strong>{" "}
+                        {locale === "ru"
+                          ? `(кэф ${valuePick.odds.toFixed(2)}, ожидаемая доходность +${Math.round(valuePick.edge * 100)}%)`
+                          : `(odds ${valuePick.odds.toFixed(2)}, expected return +${Math.round(valuePick.edge * 100)}%)`}
+                      </>
+                    ) : locale === "ru" ? (
+                      "Линия близка к оценке модели."
+                    ) : (
+                      "The line is close to the model estimate."
+                    )}
                   </p>
                 ) : null}
               </>
             );
           })()}
-          <div className="prediction-meter">
-            <div className="prediction-meter-fill" style={{ width: `${fighterAPercent}%` }} />
-          </div>
-          <div className="prediction-meter-scale">
-            <span>{fighterAPercent}%</span>
-            <span>{fighterBPercent}%</span>
-          </div>
-          {snapshot.source === "heuristic" ? (
-            <p className="copy prediction-meter-caption">
-              {locale === "ru"
-                ? "Коэффициентов на этот бой нет, поэтому проценты рассчитаны по рекорду, форме и статистике бойцов."
-                : "This prediction snapshot is built from fighter record, current form, and available stats."}
-            </p>
-          ) : null}
-        </div>
-
-        <div className="prediction-hero-fighter prediction-hero-fighter--reverse">
-          {hasUsablePhoto(fight.fighterB.photoUrl) ? (
-            <Image
-              src={getDisplayImageUrl(String(fight.fighterB.photoUrl))}
-              alt={fighterBName}
-              className="prediction-hero-photo"
-              width={140}
-              height={220}
-              sizes="(max-width: 560px) 220px, (max-width: 960px) 120px, 140px"
-            />
-          ) : (
-            <div className="prediction-hero-photo prediction-hero-photo--placeholder">{fighterBName.charAt(0)}</div>
-          )}
-          <div>
-            <h3>{fighterBName}</h3>
-            <p className="copy">{fight.fighterB.record || "-"}</p>
-          </div>
         </div>
       </section>
 
-      <p className="compare-cta">
-        <Link
-          href={localizePath(`/compare/${buildPairSlug(fight.fighterA.slug, fight.fighterB.slug)}`, locale)}
-          className="event-table-link"
-        >
-          {locale === "ru" ? "Сравнить бойцов" : "Compare fighters"}
+      <nav className="bout-actions" aria-label={ru ? "Навигация по боям" : "Fight navigation"}>
+        <Link href={localizePath(`/compare/${buildPairSlug(fight.fighterA.slug, fight.fighterB.slug)}`, locale)}>
+          {ru ? "Сравнить бойцов" : "Compare fighters"}
         </Link>
-      </p>
+        <Link href={localizePath(`/events/${fight.event.slug}`, locale)}>{ru ? "Весь кард" : "Full card"}</Link>
+        {next && (
+          <MetrikaInternalLink goal="prediction_next_click" href={localizePath(`/predictions/${fight.event.slug}/${next.slug}`, locale)}>
+            {ru ? "Следующий бой" : "Next fight"} →
+            <small>{getDisplayName(next.fighterA, locale)} — {getDisplayName(next.fighterB, locale)}</small>
+          </MetrikaInternalLink>
+        )}
+      </nav>
 
       {fight.status === "completed" ? (() => {
         const verdict = resolvePredictionVerdict({

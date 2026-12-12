@@ -62,3 +62,13 @@ export function formatWinnerlessFightResult(resultType: string | null | undefine
 
   return locale === "ru" ? "Результат уточняется" : "Result pending verification";
 }
+
+// Include the current bout in the ordering even though the related query excludes it.
+export function nextCardFight<T extends FightCardSortable & { slug: string | null }>(
+  current: FightCardSortable, others: readonly T[]
+) {
+  const available = sortFightsForCard(others).filter(
+    (fight): fight is T & { slug: string } => fight.id !== current.id && !!fight.slug
+  );
+  return available.find(fight => compareFightsForCard(current, fight) < 0) ?? available[0] ?? null;
+}

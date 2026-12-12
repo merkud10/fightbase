@@ -3,7 +3,7 @@ import { MetrikaInternalLink } from "@/components/metrika-goal-link";
 
 import { buildCardPredictionRows, type CardPredictionFight, type CardPredictionState } from "@/lib/card-predictions";
 import { formatWeightClass, getDisplayName } from "@/lib/display";
-import { pickPendingText } from "@/lib/event-picks";
+import { modelChance, pickPendingText } from "@/lib/event-picks";
 import { formatWinnerlessFightResult } from "@/lib/fight-card";
 import type { Locale } from "@/lib/locale-config";
 import { localizePath } from "@/lib/locale-path";
@@ -16,17 +16,19 @@ type CardFight = CardPredictionFight & {
   fighterB: Fighter;
 };
 
-function describeState(state: CardPredictionState, fighterA: Fighter, fighterB: Fighter, locale: Locale) {
+function describeState(state: CardPredictionState, fighterA: Fighter, fighterB: Fighter, locale: Locale, chanceA?: number | null) {
   const nameOf = (side: "A" | "B") => getDisplayName(side === "A" ? fighterA : fighterB, locale);
   const pickWord = locale === "ru" ? "пик" : "pick";
   switch (state.kind) {
-    case "pick":
+    case "pick": {
+      const chance = modelChance(chanceA, state.side);
       return (
         <>
           {locale === "ru" ? "Пик: " : "Pick: "}
-          <strong>{nameOf(state.side)}</strong> · {state.percent}%
+          <strong>{nameOf(state.side)}</strong>{chance != null && ` · ${chance}%`}
         </>
       );
+    }
     case "pending":
       return pickPendingText(locale, "short");
     case "result":
@@ -80,7 +82,7 @@ export function CardPredictionsList({
                 {formatWeightClass(fight.weightClass, locale)}
               </span>
             </span>
-            <span className="event-table-pick">{describeState(state, fight.fighterA, fight.fighterB, locale)}</span>
+            <span className="event-table-pick">{describeState(state, fight.fighterA, fight.fighterB, locale, fight.predictionSnapshot?.aiWinChanceA)}</span>
           </MetrikaInternalLink>
         ))}
       </div>

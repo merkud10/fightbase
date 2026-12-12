@@ -70,3 +70,8 @@ export function describeFightPick<T extends PickableFight & { fighterA: { id: st
     verdict
   };
 }
+
+export function modelChance(chanceA: number | null | undefined, side: "A" | "B") {
+  if (chanceA == null || !Number.isFinite(chanceA) || chanceA < 0 || chanceA > 100) return null;
+  return side === "A" ? chanceA : 100 - chanceA;
+}

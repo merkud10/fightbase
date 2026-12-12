@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { describeFightPick, isPickPending, pickPendingText, summarizeEventPicks } from "../lib/event-picks";
+import { modelChance, describeFightPick, isPickPending, pickPendingText, summarizeEventPicks } from "../lib/event-picks";
 
 function fight(overrides: Record<string, unknown>) {
   return {
@@ -44,4 +44,11 @@ test("a scheduled fight without a model pick says the pick comes 2–3 days befo
   assert.equal(isPickPending({ status: "completed", predictionSnapshot: { aiPickFighterId: null } }), false);
   assert.equal(pickPendingText("ru"), "Прогноз ИИ-модели FightBase появится за 2–3 дня до боя.");
   assert.equal(pickPendingText("ru", "short"), "пик — за 2–3 дня до боя");
+});
+
+test("model chance uses the selected side and never substitutes odds for missing data", () => {
+  assert.equal(modelChance(63, "A"), 63);
+  assert.equal(modelChance(63, "B"), 37);
+  assert.equal(modelChance(0, "A"), 0);
+  for (const value of [null, undefined, NaN, -1, 101]) assert.equal(modelChance(value, "B"), null);
 });

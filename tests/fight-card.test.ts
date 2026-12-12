@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { formatWinnerlessFightResult, getMainEventFight, sortFightsForCard } from "../lib/fight-card";
+import { nextCardFight, formatWinnerlessFightResult, getMainEventFight, sortFightsForCard } from "../lib/fight-card";
 
 test("fight cards prefer an explicit main event, then stage and bout order", () => {
   const fights = [
@@ -29,4 +29,15 @@ test("winner-less results only label explicit draws and no contests", () => {
   assert.equal(formatWinnerlessFightResult("no_contest", "en"), "No contest (NC)");
   assert.equal(formatWinnerlessFightResult(null, "ru"), "Результат уточняется");
   assert.equal(formatWinnerlessFightResult("win", "en"), "Result pending verification");
+});
+
+test("next prediction follows card order, skips missing links and wraps after the last fight", () => {
+  const main = { id: "main", slug: "main", stage: "main_card", isMainEvent: true };
+  const second = { id: "second", slug: "second", stage: "main_card" };
+  const last = { id: "last", slug: "last", stage: "prelims" };
+  const missing = { id: "missing", slug: null, stage: "main_card" };
+  assert.equal(nextCardFight(main, [last, missing, second]), second);
+  assert.equal(nextCardFight(second, [main, last]), last);
+  assert.equal(nextCardFight(last, [second, main]), main);
+  assert.equal(nextCardFight(main, [missing, main]), null);
 });

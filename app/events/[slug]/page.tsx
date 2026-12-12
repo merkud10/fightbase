@@ -7,11 +7,13 @@ export const revalidate = 3600;
 import { Breadcrumbs } from "@/components/breadcrumbs";
 import { JsonLd } from "@/components/json-ld";
 import { MetrikaInternalLink } from "@/components/metrika-goal-link";
-import { PageHero } from "@/components/page-hero";
+import { BoutFaces } from "@/components/bout-faces";
+import { StageFilter } from "@/components/stage-filter";
+import { CardCountdown } from "@/components/card-countdown";
 import { getArticleHref } from "@/lib/article-routes";
 import { buildPairSlug } from "@/lib/compare-pairs";
 import { getEventPageData, getScheduleHubData, resolveEventSlugRedirect } from "@/lib/db";
-import { describeFightPick, isPickPending, pickPendingText, summarizeEventPicks } from "@/lib/event-picks";
+import { modelChance, describeFightPick, isPickPending, pickPendingText, summarizeEventPicks } from "@/lib/event-picks";
 import { buildNearbyEvents } from "@/lib/event-schedule";
 import { buildCardHighlights, buildEventSeoName, buildUpcomingEventHeading, buildUpcomingEventTitle, isRealMainEvent, type MainEvent } from "@/lib/event-seo";
 import { formatCardNightLabel, formatCardTime, hasCardTimes } from "@/lib/event-time";
@@ -167,6 +169,7 @@ export default async function EventPage({
   const isCompleted = event.status === "completed";
   const picks = summarizeEventPicks(orderedFights);
   const leadPick = leadFight ? describeFightPick(leadFight) : null;
+  const leadChance = leadPick && modelChance(leadFight?.predictionSnapshot?.aiWinChanceA, leadPick.side);
   const dateLabel = new Intl.DateTimeFormat(locale === "ru" ? "ru-RU" : "en-US", {
     day: "numeric",
     month: "long",
@@ -178,9 +181,6 @@ export default async function EventPage({
   const heroBits = [
     dateLabel,
     formatEventLocation(event.city, event.venue, locale),
-    leadFight && isRealMainEvent({ a: leadFight.fighterA, b: leadFight.fighterB })
-      ? `${locale === "ru" ? "Главный бой" : "Main event"}: ${getDisplayName(leadFight.fighterA, locale)} vs ${getDisplayName(leadFight.fighterB, locale)}`
-      : null,
     orderedFights.length > 0 ? fightWord(orderedFights.length) : null
   ]
     .map((part) => String(part || "").trim())
@@ -215,10 +215,6 @@ export default async function EventPage({
 
   const dayMonth = (date: Date) =>
     new Intl.DateTimeFormat(locale === "ru" ? "ru-RU" : "en-US", { day: "numeric", month: "long", timeZone: "UTC" }).format(date);
-  // Прошедшему турниру и турниру без пиков блок нужен сразу под шапкой: человек
-  // узнал дату или результат, и дальше ему идти некуда. У турнира с готовыми
-  // пиками главное — кард, поэтому там блок уходит в боковую колонку.
-  const nearbyOnTop = isCompleted || picks.withPicks === 0;
   const nearbyBlock =
     nearbyEvents.length > 0 ? (
       <section className="policy-card" aria-label={locale === "ru" ? "Ближайшие турниры UFC" : "Upcoming UFC events"}>
@@ -258,11 +254,22 @@ export default async function EventPage({
     ) : null;
 
   return (
-    <main className="container">
+    <main className="container bout-page">
       <JsonLd data={breadcrumbJsonLd} />
       {eventJsonLd && <JsonLd data={eventJsonLd} />}
       <Breadcrumbs items={breadcrumbItems} locale={locale} />
-      <PageHero eyebrow={event.promotion.shortName} title={heroTitle} description={heroBits.join(" · ")} />
+      <header className="event-banner">
+        <div>
+          <h1>{heroTitle}</h1>
+          <p>{heroBits.join(" · ")}</p>
+          {!isCompleted && event.mainCardAt && (
+            <CardCountdown target={event.mainCardAt.getTime()} label={locale === "ru" ? "До главного карда" : "Until the main card"} />
+          )}
+        </div>
+        {leadFight && isRealMainEvent({ a: leadFight.fighterA, b: leadFight.fighterB }) && (
+          <BoutFaces fight={leadFight} locale={locale} featured />
+        )}
+      </header>
 
       {isCompleted ? (
         <section className="policy-card" aria-label={locale === "ru" ? "Итоги турнира" : "Event recap"}>
@@ -319,69 +326,35 @@ export default async function EventPage({
         </section>
       ) : null}
 
-      {nearbyOnTop ? nearbyBlock : null}
 
       <section className="detail-grid">
-        <article className="table-card">
-          <div className="event-detail-head">
-            <div>
-              <h3>{locale === "ru" ? "Кард турнира" : "Fight card"}</h3>
-              <p className="copy">
-                {isCompleted
-                  ? locale === "ru"
-                    ? "Победитель, метод и раунд по каждому бою; у боёв с прогнозом отмечен пик ИИ-модели FightBase."
-                    : "Winner, method and round for every fight; bouts with a prediction show the FightBase AI pick."
-                  : picks.withPicks > 0 && picks.withPicks >= orderedFights.length
-                    ? locale === "ru"
-                      ? `Пики ИИ-модели FightBase готовы на все ${fightWord(orderedFights.length)}.`
-                      : `FightBase AI picks are ready for all ${fightWord(orderedFights.length)}.`
-                    : picks.withPicks > 0
-                    ? locale === "ru"
-                      ? `Пики ИИ-модели FightBase готовы на ${picks.withPicks} из ${fightWord(orderedFights.length)}; остальные появятся за 2–3 дня до боя.`
-                      : `FightBase AI picks are ready for ${picks.withPicks} of ${fightWord(orderedFights.length)}; the rest are published 2–3 days before the fight.`
-                    : locale === "ru"
-                      ? "Пики ИИ-модели FightBase появятся за 2–3 дня до турнира."
-                      : "FightBase AI picks are published 2–3 days before the event."}
-              </p>
-            </div>
-            <Link href={localizePath("/predictions", locale)} className="button-secondary">
-              {locale === "ru" ? "Все прогнозы" : "All predictions"}
-            </Link>
+        <article className="bout-sheet">
+          <div className="bout-heading">
+            <h2>{locale === "ru" ? "Кард турнира" : "Fight card"}</h2>
+            <Link href={localizePath("/predictions", locale)}>{locale === "ru" ? "Все прогнозы →" : "All predictions →"}</Link>
           </div>
-          <div className="table-wrap">
-            <table className="event-card-table">
-              <caption className="sr-only">
-                {locale === "ru" ? `Кард турнира ${event.name}` : `${event.name} fight card`}
-              </caption>
-              <thead>
-                <tr>
-                  <th scope="col">{locale === "ru" ? "Стадия" : "Stage"}</th>
-                  <th scope="col">{locale === "ru" ? "Бой" : "Fight"}</th>
-                  <th scope="col">{locale === "ru" ? "Вес" : "Weight"}</th>
-                  <th scope="col">{locale === "ru" ? "Статус" : "Status"}</th>
-                  <th scope="col">{event.status === "completed"
-                    ? (locale === "ru" ? "Результат" : "Result")
-                    : (locale === "ru" ? "Прогноз" : "Prediction")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {orderedFights.map((fight) => (
-                  <tr key={fight.id}>
-                    <td>{formatFightStage(fight.stage, locale)}</td>
-                    <td>
-                      <Link href={localizePath(`/fighters/${fight.fighterA.slug}`, locale)}>
-                        {locale === "ru" ? fight.fighterA.nameRu ?? fight.fighterA.name : fight.fighterA.name}
-                      </Link>{" "}
-                      vs{" "}
-                      <Link href={localizePath(`/fighters/${fight.fighterB.slug}`, locale)}>
-                        {locale === "ru" ? fight.fighterB.nameRu ?? fight.fighterB.name : fight.fighterB.name}
-                      </Link>
-                    </td>
-                    <td>{formatWeightClass(fight.weightClass, locale)}</td>
-                    <td>{formatFightStatus(fight.status, locale)}</td>
-                    <td>
+          {!isCompleted && orderedFights.length > 0 && (
+            <p className="bout-summary">
+              {locale === "ru" ? "Прогнозы FightBase" : "FightBase picks"} · {picks.withPicks} / {orderedFights.length}
+            </p>
+          )}
+          {orderedFights.length ? (
+            <StageFilter label={locale === "ru" ? "Стадия турнира" : "Card stage"} all={locale === "ru" ? "Все" : "All"}
+              rows={orderedFights.map(fight => ({
+                id: fight.id,
+                stage: formatFightStage(fight.stage, locale),
+                content: (
+                  <>
+                    <div className="bout-meta">
+                      <span>{fight.isMainEvent ? (locale === "ru" ? "Главный бой" : "Main event") : formatFightStage(fight.stage, locale)}</span>
+                      <span>{formatWeightClass(fight.weightClass, locale)}</span>
+                      {fight.status !== "scheduled" && <span>{formatFightStatus(fight.status, locale)}</span>}
+                    </div>
+                    <BoutFaces fight={fight} locale={locale} />
+                    <div className="bout-links">
                       {(() => {
                         const pick = describeFightPick(fight);
+                        const chance = pick && modelChance(fight.predictionSnapshot?.aiWinChanceA, pick.side);
                         const pickName = pick
                           ? getDisplayName(pick.side === "A" ? fight.fighterA : fight.fighterB, locale)
                           : null;
@@ -389,6 +362,7 @@ export default async function EventPage({
                         return fight.status === "completed" && fight.winnerFighterId ? (
                           <span className="event-table-result">
                             <strong>
+                              {locale === "ru" ? "Победа · " : "Winner · "}
                               {fight.winnerFighterId === fight.fighterAId
                                 ? getDisplayName(fight.fighterA, locale)
                                 : getDisplayName(fight.fighterB, locale)}
@@ -411,8 +385,8 @@ export default async function EventPage({
                           <span className="event-table-result">
                             {pickName ? (
                               <span className="event-table-pick">
-                                {locale === "ru" ? "Пик" : "Pick"}: <strong>{pickName}</strong>
-                                {pick?.percent ? ` · ${pick.percent}%` : ""}
+                                FightBase: <strong>{pickName}</strong>
+                                {chance != null ? ` · ${chance}%` : ""}
                               </span>
                             ) : isPickPending(fight) ? (
                               <span className="event-table-pick">{pickPendingText(locale, "short")}</span>
@@ -437,16 +411,15 @@ export default async function EventPage({
                       >
                         {locale === "ru" ? "Сравнить бойцов" : "Compare fighters"}
                       </Link>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                    </div>
+                  </>
+                )
+              }))} />
+          ) : <p>{locale === "ru" ? "Состав боёв уточняется." : "Fights to be announced."}</p>}
         </article>
 
         <aside className="stack">
-          {nearbyOnTop ? null : nearbyBlock}
+          {nearbyBlock}
           {leadFight ? (
             <div className="policy-card">
               <h3>{locale === "ru" ? "Главный бой" : "Main event"}</h3>
@@ -461,7 +434,7 @@ export default async function EventPage({
                     <br />
                     {locale === "ru" ? "Пик ИИ-модели FightBase" : "FightBase AI pick"}:{" "}
                     <strong>{getDisplayName(leadPick.side === "A" ? leadFight.fighterA : leadFight.fighterB, locale)}</strong>
-                    {leadPick.percent ? ` (${leadPick.percent}%)` : ""}
+                    {leadChance != null ? ` (${leadChance}%)` : ""}
                     {leadPick.verdict === "correct" ? (locale === "ru" ? " — угадан" : " — correct") : leadPick.verdict === "wrong" ? (locale === "ru" ? " — не угадан" : " — missed") : ""}
                   </>
                 ) : null}
