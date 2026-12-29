@@ -56,6 +56,15 @@ test("verified alternate names update the right profile without taking over its 
   assert.equal(dueForCheck({ ...fighter, name: "Opponent TBA" }, evidence, "all", now), false);
 });
 
+test("the stale ESPN total after a reviewed no contest is ignored until the next fight", () => {
+  const who = { name: "Alibi Idiris", espnId: "5264470" };
+  const card = { ...fighter, ...who, slug: "alibi-idiris", record: "10-1-0" };
+  const feed = { ...who, record: "11-1-0" };
+  const nc = { ...evidence, latest: new Date("2026-02-21") };
+  assert.equal(planRecord(card, nc, feed).reason, "overturned");
+  assert.equal(planRecord(card, { ...nc, latest: new Date("2027-04-04") }, feed).reason, "advance");
+});
+
 test("rolling checks reach every complete profile once per cycle despite unrelated recent edits", () => {
   for (const slug of [fighter.slug, "justin-gaethje", "khamzat-chimaev", "old-fighter"]) {
     const days = Array.from({ length: 28 }, (_, i) => new Date(+now + i * 86400000));

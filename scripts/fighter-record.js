@@ -58,4 +58,13 @@ function sameEspnAthlete(fighter, espnId, profile) {
     || (aliases?.includes(original) && aliases.includes(name))));
 }
 
-module.exports = { normalizeRecord, canAdvanceRecord, hasRecord, sameEspnAthlete, recordSourceId };
+// По данным UFC и Sherdog победа Идриса над Осборном (21.02.2026) отменена.
+// https://www.ufc.com/athlete/alibi-idiris
+// https://www.sherdog.com/fighter/Alibi-Idiris-350069
+// Прежняя цифра ESPN снова возможна после следующего боя.
+function isOverturnedRecord(profile, latest) {
+  return String(profile.espnId) === "5264470" && normalizeRecord(profile.record) === "11-1-0"
+    && (!latest || new Date(latest).getTime() < Date.UTC(2026, 1, 24));
+}
+
+module.exports = { normalizeRecord, canAdvanceRecord, hasRecord, sameEspnAthlete, recordSourceId, isOverturnedRecord };
