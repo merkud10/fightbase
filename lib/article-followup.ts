@@ -6,6 +6,7 @@ export type FollowupArticle = {
   title: string;
   publishedAt: Date;
   event: { id: string; date: Date } | null;
+  tagMap?: readonly { tag: { slug: string } }[];
   fighterMap: readonly { fighter: Fighter }[];
 };
 
@@ -35,7 +36,8 @@ export function articleFollowupTarget(article: FollowupArticle, now: Date) {
   // другим выступлением того же спортсмена.
   const event = article.event && article.event.date >= from ? article.event : null;
   if (event && event.date > now) return null;
-  return { fighterId: first.id, opponentId: second?.id, eventId: event?.id, from, now };
+  const recap = article.tagMap?.some(({ tag }) => ["results", "post-fight", "postfight"].includes(tag.slug));
+  return { fighterId: first.id, opponentId: second?.id, eventId: event?.id, from, now, recap };
 }
 
 export type FollowupFight = {
@@ -75,5 +77,9 @@ export function selectArticleFollowup(
   // остаётся в карде. Используем текущие адреса из связанных записей.
   const hasBreakdown = Boolean(slug && predictionSnapshot?.eventId === event.id);
   const resultPath = hasBreakdown ? `/predictions/${event.slug}/${slug}` : `/events/${event.slug}`;
-  return { fight, winner, hasBreakdown, resultPath };
+  // У ночных турниров день в источнике и московская дата могут расходиться.
+  // В отчётах с турнира дата публикации иногда предшествует дате самого боя.
+  const daysSincePublication = 1 + Math.floor((event.date.getTime() - from.getTime()) / 86_400_000);
+  const useResultHeading = daysSincePublication === 1 || (Boolean(target.recap) && daysSincePublication <= 3);
+  return { fight, winner, hasBreakdown, resultPath, useResultHeading };
 }

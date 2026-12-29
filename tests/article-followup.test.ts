@@ -76,6 +76,23 @@ test("link only to the current card if the prediction page is missing, removed o
   assert.equal(pick({ predictionSnapshot: { eventId: "old" } })?.resultPath, "/events/ufc-new-slug");
 });
 
+test("a recap dated just before the event does not present the same result as a later development", async () => {
+  (globalThis as { React?: typeof React }).React = React;
+  const { ArticleFollowup } = await import("../components/article-followup");
+  function render(date: string, tag: string) {
+    const source = { ...article, publishedAt: new Date(date), tagMap: [{ tag: { slug: tag } }] };
+    const followup = selectArticleFollowup(articleFollowupTarget(source, now)!, [fight])!;
+    return renderToStaticMarkup(React.createElement(ArticleFollowup, { locale: "ru", followup }));
+  }
+  for (const html of [render("2026-11-06", "news"), render("2026-11-05", "results"), render("2026-11-04", "post-fight")]) {
+    assert.match(html, /Результат боя/);
+    assert.doesNotMatch(html, /Что произошло дальше/);
+    assert.match(html, /Итог и разбор боя/);
+  }
+  assert.match(render("2026-11-05", "preview"), /Что произошло дальше/);
+  assert.match(render("2026-10-10", "results"), /Что произошло дальше/);
+});
+
 test("the insert names the pair, result and date without inventing a debut", async () => {
   (globalThis as { React?: typeof React }).React = React;
   const { ArticleFollowup } = await import("../components/article-followup");

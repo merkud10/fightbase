@@ -14,6 +14,9 @@ export function ArticleFollowup({ followup, locale }: Props) {
   const { fight, winner, resultPath, hasBreakdown } = followup;
   const { event, fighterA, fighterB, method, resultRound } = fight;
   const ru = locale === "ru";
+  const heading = followup.useResultHeading
+    ? (ru ? "Результат боя" : "Fight result")
+    : (ru ? "Что произошло дальше" : "What happened next");
   const date = new Intl.DateTimeFormat(ru ? "ru-RU" : "en-US", {
     day: "numeric", month: "long", year: "numeric", timeZone: "UTC"
   }).format(event.date);
@@ -30,7 +33,7 @@ export function ArticleFollowup({ followup, locale }: Props) {
   );
   return (
     <aside className="article-followup" aria-labelledby="article-followup-title">
-      <h3 id="article-followup-title">{ru ? "Что произошло дальше" : "What happened next"}</h3>
+      <h3 id="article-followup-title">{heading}</h3>
       <div className="article-followup-meta">
         {shortEventName(event.name)} · <time dateTime={event.date.toISOString().slice(0, 10)}>{date}</time>
       </div>
