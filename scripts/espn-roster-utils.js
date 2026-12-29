@@ -28,7 +28,7 @@ function findStat(statsSummary, type) {
   if (!Array.isArray(stats)) {
     return null;
   }
-  const entry = stats.find((item) => item?.type === type);
+  const entry = stats.find((item) => String(item?.type || "").toLowerCase() === type.toLowerCase());
   return entry?.displayValue || null;
 }
 
@@ -59,15 +59,32 @@ function extractEspnAthleteProfile(payload) {
   };
 }
 
+function isNamedCompetitor(name) {
+  return typeof name === "string" && /\p{L}/u.test(name)
+    && !/\b(?:tba|tbd|unknown|n\/a|to be (?:announced|determined|confirmed))\b/i.test(name);
+}
+
+// В MMA-скорборде ESPN часто нет athlete.id. Для незаявленного соперника
+// даже числовой ID нельзя закреплять за постоянной карточкой бойца.
+function getEspnCompetitorId(competitor) {
+  const athlete = competitor?.athlete;
+  if (!isNamedCompetitor(athlete?.fullName || athlete?.displayName)) return null;
+  for (const raw of [competitor?.id, athlete?.id]) {
+    if (typeof raw !== "string" && !Number.isSafeInteger(raw)) continue;
+    const id = String(raw).trim();
+    if (/^[1-9]\d*$/.test(id)) return id;
+  }
+  return null;
+}
+
 // Участники всех боёв из ответа скорборда: [{espnId, fullName}] без дублей.
-// competitor.id в MMA-скорборде — это id атлета.
 function collectScoreboardCompetitors(scoreboard) {
   const seen = new Map();
 
   for (const event of scoreboard?.events || []) {
     for (const competition of event.competitions || []) {
       for (const competitor of competition.competitors || []) {
-        const espnId = competitor?.id ? String(competitor.id) : null;
+        const espnId = getEspnCompetitorId(competitor);
         const fullName = competitor?.athlete?.fullName || competitor?.athlete?.displayName || null;
         if (espnId && fullName && !seen.has(espnId)) {
           seen.set(espnId, { espnId, fullName });
@@ -83,5 +100,7 @@ module.exports = {
   parseEspnHeightCm,
   parseEspnReachCm,
   extractEspnAthleteProfile,
+  getEspnCompetitorId,
+  isNamedCompetitor,
   collectScoreboardCompetitors
 };

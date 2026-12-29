@@ -9,6 +9,9 @@ test("filterRevalidatePaths keeps only allowed public paths and patterns", () =>
     "/predictions",
     "/predictions/[eventSlug]/[fightSlug]",
     "/events/[slug]",
+    "/fighters",
+    "/rankings/[division]",
+    "/rankings/internal",
     "/admin",
     "/api/health",
     "https://evil.example/x",
@@ -22,6 +25,8 @@ test("filterRevalidatePaths keeps only allowed public paths and patterns", () =>
     { path: "/predictions", type: null },
     { path: "/predictions/[eventSlug]/[fightSlug]", type: "page" },
     { path: "/events/[slug]", type: "page" },
+    { path: "/fighters", type: null },
+    { path: "/rankings/[division]", type: "page" },
     { path: "/fighters/islam-makhachev", type: null }
   ]);
 });

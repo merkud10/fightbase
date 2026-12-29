@@ -94,3 +94,64 @@ test("винительный «ничью» распознаётся, твори
   const instrumental = "Завершил карьеру с рекордом 7 побед, 1 поражением и 1 ничьей.";
   assert.equal(syncBioRecord(instrumental, "7-1-1"), instrumental);
 });
+
+test("после первого поражения меняется вся актуальная фраза о непобеждённости", () => {
+  assert.equal(syncBioRecord("Его рекорд составляет 1 победу без поражений и ничьих.", "18-6"),
+    "Его рекорд составляет 18 побед и 6 поражений.");
+  assert.equal(syncBioRecord("Его рекорд — 15 побед и одно поражение.", "15-2"),
+    "Его рекорд — 15 побед и 2 поражения.");
+  const bio = "По предоставленным данным, его профессиональный рекорд — 17 побед без поражений.";
+  const after = "По предоставленным данным, его профессиональный рекорд — 17 побед и 1 поражение.";
+  assert.equal(syncBioRecord(bio, "17-1-0"), after);
+  assert.equal(syncBioRecord(after, "17-1"), after);
+  assert.equal(syncBioRecord(bio, "17-0-0"), bio);
+  assert.equal(syncBioRecord(bio, "21-0"), "По предоставленным данным, его профессиональный рекорд — 21 победа без поражений.");
+  assert.equal(syncBioRecord("Его рекорд в ММА — 9 побед без единого поражения.", "22–11–4"),
+    "Его рекорд в ММА — 22 победы, 11 поражений и 4 ничьи.");
+  assert.equal(syncBioRecord("Её рекорд составляет 12 побед и ни одного поражения.", "13-21-11"),
+    "Её рекорд составляет 13 побед, 21 поражение и 11 ничьих.");
+});
+
+test("английская фраза без поражений обновляется целиком, со склонением и ничьими", () => {
+  for (const previous of ["17 wins without a loss", "17 wins and no losses", "17 wins with zero losses", "17 wins without defeat"]) {
+    const text = "His professional record stands at " + previous + ".";
+    assert.equal(syncBioRecord(text, "17-1", "en"), "His professional record stands at 17 wins and 1 loss.");
+    assert.equal(syncBioRecord(text, "18-2-1", "en"), "His professional record stands at 18 wins, 2 losses and 1 draw.");
+  }
+  assert.equal(syncBioRecord("Her record is 1 win and no losses.", "1-0-0", "en"), "Her record is 1 win and no losses.");
+  assert.equal(syncBioRecord("He holds an undefeated professional record of 17-0.", "17-1-0", "en"),
+    "He holds a professional record of 17-1-0.");
+  assert.equal(syncBioRecord("The official profile lists a 17-0-0 professional record and 12-15 Gym as the listed camp.", "18-1", "en"),
+    "The official profile lists an 18-1-0 professional record and 12-15 Gym as the listed camp.");
+});
+
+test("исторические, любительские, промоутерские и чужие рекорды сохраняются", () => {
+  for (const text of [
+    "До турнира его рекорд — 17 побед без поражений.", "В 2024 году его рекорд 15-0-0.",
+    "В начале карьеры его рекорд — 5 побед без поражений.", "Его соперник имеет профессиональный рекорд 16-0.",
+    "К моменту дебюта имел рекорд 8 побед и 2 поражения.", "Его рекорд составлял 17 побед без поражений.",
+    "В UFC его профессиональный рекорд — 5 побед без поражений.",
+    "Его рекорд в Bellator — 4 победы без поражений.", "Рекорд 5 побед без поражений в организации.",
+    "Любительский рекорд — 12 побед без поражений.", "У соперника рекорд — 9 побед без поражений.",
+    "Он установил рекорд дивизиона — 11 побед без поражений.", "В начале карьеры одержал 14 побед без поражений."
+  ]) assert.equal(syncBioRecord(text, "17-1-0"), text);
+  for (const text of [
+    "In the UFC his record is 4 wins and no losses.", "His amateur record was 15-0-0.",
+    "He had a professional record of 10 wins and no losses.", "He entered the cage with a record of 9-0.",
+    "His record of 5 wins without a loss in Bellator.", "He trains at Record Gym, 17-11 Main St.",
+    "His opponent's record stands at 12 wins without defeat."
+  ]) assert.equal(syncBioRecord(text, "17-1-0", "en"), text);
+  assert.equal(syncBioRecord("В UFC его рекорд 7-0. Его общий рекорд — 17 побед без поражений.", "17-1"),
+    "В UFC его рекорд 7-0. Его общий рекорд — 17 побед и 1 поражение.");
+});
+
+test("часть даты или дробного значения нельзя принимать за рекорд", () => {
+  const bio = "Его рекорд — 17 побед без поражений.";
+  for (const broken of ["17-1.5", "17-1/2", "17-1-0-1", "17-1-0 остаток", "2026-03-30", "0-0"]) {
+    assert.equal(syncBioRecord(bio, broken), bio);
+  }
+  for (const fragment of ["17-1.5", "17-1/2", "17-1-0-1", "2026-03-30"]) {
+    const text = "Рекорд — " + fragment + ".";
+    assert.equal(syncBioRecord(text, "20-2"), text);
+  }
+});

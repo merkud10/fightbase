@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 const { PrismaClient } = require("@prisma/client");
+const { canAdvanceRecord, normalizeRecord } = require("./fighter-record");
 const { fighterNameKey, findFighterByNameKey } = require("./fighter-name-matching");
 const { persistImageLocally } = require("./local-image-store");
 
@@ -21,7 +22,6 @@ const {
   transliterateName,
   getManualRussianName,
   getPreferredRussianName,
-  hasMeaningfulRecord,
   localizeUfcFighterProfileWithDeepSeek
 } = require("./fighter-import-utils");
 
@@ -129,7 +129,7 @@ function parseUfcRosterEntries(html) {
       slug,
       url: `https://www.ufc.com/athlete/${slug}`,
       name,
-      record: hasMeaningfulRecord(recordRaw.replace(/\(W-L-D\)/i, "").replace(/\s+/g, "")) ? recordRaw.replace(/\(W-L-D\)/i, "").replace(/\s+/g, "") : "",
+      record: nextUfcRecord("", recordRaw) ?? "",
       weightClass: stripTags(weightClass),
       rosterPhotoUrl: imageMatches[0] || null
     });
@@ -382,13 +382,26 @@ function parseUfcStatBlock(html) {
   };
 }
 
+function nextUfcRecord(current, incoming) {
+  return canAdvanceRecord(current, incoming) ? normalizeRecord(incoming) : null;
+}
+
+// Между выборкой профиля и записью проходят запросы за фото и текстом.
+// Новое значение записываем только если прежний рекорд всё ещё в базе.
+function planUfcRecordUpdate(fighter, incoming) {
+  const record = nextUfcRecord(fighter.record, incoming);
+  if (!record) {
+    return { where: { id: fighter.id }, data: {} };
+  }
+  return { where: { id: fighter.id, record: fighter.record }, data: { record } };
+}
+
 function parseUfcProfile(html, slug, existing) {
   const name = pick(html, /hero-profile__name">([\s\S]*?)<\/h1>/i) || titleCase(slug.replace(/-/g, " "));
   const nickname = pick(html, /hero-profile__nickname">([\s\S]*?)<\/p>/i).replace(/^"+|"+$/g, "") || null;
   const division = pick(html, /hero-profile__division-title">([\s\S]*?)<\/p>/i).replace(/\s+Division$/i, "");
   const recordLine = pick(html, /hero-profile__division-body">([\s\S]*?)<\/p>/i);
-  const record = recordLine.replace(/\(W-L-D\)/i, "").replace(/\s+/g, "");
-  const normalizedRecord = hasMeaningfulRecord(record) ? record : existing?.record && hasMeaningfulRecord(existing.record) ? existing.record : "";
+  const normalizedRecord = nextUfcRecord(existing?.record, recordLine) ?? existing?.record ?? "";
   const age = Number.parseInt(pick(html, /field--name-age[\s\S]*?field__item">([\s\S]*?)<\/div>/i), 10) || existing?.age || 0;
   const heightCm = parseInchesToCm(pickBioField(html, "Height")) || existing?.heightCm || 0;
   const reachCm = parseInchesToCm(pickBioField(html, "Reach")) || existing?.reachCm || 0;
@@ -774,7 +787,6 @@ async function syncUfcRosterEntry(prismaClient, promotion, entry, options = {}) 
     country: profile.country,
     weightClass: titleCase(profile.weightClass),
     status: profile.status,
-    record: profile.record,
     age: profile.age,
     heightCm: profile.heightCm,
     reachCm: profile.reachCm,
@@ -797,13 +809,14 @@ async function syncUfcRosterEntry(prismaClient, promotion, entry, options = {}) 
     promotionId: promotion.id
   };
 
-  const fighter = existing
+  const change = existing && planUfcRecordUpdate(existing, profile.record);
+  const fighter = change
     ? await prismaClient.fighter.update({
-        where: { id: existing.id },
-        data
+        where: change.where,
+        data: { ...data, ...change.data }
       })
     : await prismaClient.fighter.create({
-        data
+        data: { ...data, record: profile.record }
       });
 
   const recentFights = parseUfcRecentFights(html, slug, data.name, data.weightClass);
@@ -843,6 +856,7 @@ module.exports = {
   parseUfcProfile,
   parseUfcRecentFights,
   parseUfcStatBlock,
+  planUfcRecordUpdate,
   syncUfcFighterBySlug,
   syncUfcRosterEntry,
   main

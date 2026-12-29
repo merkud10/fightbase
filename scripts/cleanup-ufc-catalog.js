@@ -3,7 +3,7 @@
 const { PrismaClient } = require("@prisma/client");
 
 const { fetchText, parseArgs, saveRecentFights, titleCase } = require("./fighter-import-utils");
-const { collectUfcRosterEntries, parseUfcProfile, parseUfcRecentFights } = require("./sync-ufc-roster");
+const { collectUfcRosterEntries, parseUfcProfile, parseUfcRecentFights, planUfcRecordUpdate } = require("./sync-ufc-roster");
 
 const prisma = new PrismaClient();
 
@@ -68,8 +68,9 @@ async function backfillFromSlug(fighter, slug, rosterEntry) {
     titleCase(profile.weightClass || fighter.weightClass || "")
   );
 
+  const change = planUfcRecordUpdate(fighter, profile.record || rosterEntry?.record);
   await prisma.fighter.update({
-    where: { id: fighter.id },
+    where: change.where,
     data: {
       slug,
       name: profile.name,
@@ -79,7 +80,7 @@ async function backfillFromSlug(fighter, slug, rosterEntry) {
       country: profile.country || fighter.country,
       weightClass: titleCase(profile.weightClass || fighter.weightClass),
       status: profile.status,
-      record: profile.record || rosterEntry?.record || fighter.record,
+      ...change.data,
       age: profile.age || fighter.age,
       heightCm: profile.heightCm || fighter.heightCm,
       reachCm: profile.reachCm || fighter.reachCm,
@@ -176,7 +177,12 @@ async function main() {
         repaired += 1;
         continue;
       }
-    } catch {
+    } catch (error) {
+      // Concurrent record update or deletion is not evidence of retirement.
+      if (error?.code === "P2025") {
+        skipped += 1;
+        continue;
+      }
       // fall through to retirement heuristic
     }
 

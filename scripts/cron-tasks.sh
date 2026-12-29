@@ -10,7 +10,7 @@
 #   sync-roster    — sync fighter roster
 #   sync-fight-history — восстановить историю боёв из архива ESPN
 #   sync-photos-upcoming — фото из Sherdog бойцам ближайших турниров без портрета
-#   sync-bio-records — цифры рекорда в биографиях бойцов по текущему рекорду
+#   sync-bio-records — рекорды бойцов и цифры в биографиях
 #   indexnow       — сообщить Яндексу (IndexNow) об изменённых страницах
 #   localize-upcoming — русское имя и биография новичкам ближайших турниров
 #   retry-predictions — догенерировать пики, которые не сделал утренний sync-odds
@@ -162,6 +162,22 @@ extract_json_number() {
   local json="$1"
   local field="$2"
   sed -n "s/.*\"${field}\": *\\([0-9][0-9]*\\).*/\\1/p" <<< "${json}" | head -n1
+}
+
+RECORD_PATHS='"/fighters/[slug]","/fighters","/rankings","/rankings/[division]","/champions","/russian-fighters"'
+
+# Возвращает число обновлений, в том числе при частичном сбое. На сбой
+# источника не прерываем сверку биографий или публикацию результатов турнира.
+sync_fighter_records() {
+  local mode="$1" limit="$2" output updated rc=0
+  output=$(cd "${APP_DIR}" && timeout -k 5s "${limit}" node scripts/sync-fighter-records.js "${mode}" --apply 2>&1) || rc=$?
+  updated="$(extract_json_number "${output##*$'\n'}" "updated")" || updated=""
+  if [ "${rc}" -ne 0 ] || [ -z "${updated}" ]; then
+    log "sync-fighter-records ${mode} FAILED (exit=${rc}): ${output}"
+  else
+    log "sync-fighter-records ${mode}: ${output}"
+  fi
+  echo "${updated:-0}"
 }
 
 ensure_expected_job() {
@@ -353,14 +369,26 @@ case "${TASK}" in
 
   sync-bio-records)
     log "Starting sync-bio-records"
-    # После синков, обновляющих рекорд (история боёв 05:00, ростер ближайших
-    # турниров 05:30, еженедельный ростер по понедельникам 04:00).
-    output=$(cd /opt/fightbase && node scripts/sync-bio-records.js --apply 2>&1) || {
+    # Сначала сверяем рекорды после утренних синков истории и ростера.
+    records_updated="$(sync_fighter_records --daily 900s)"
+    bio_rc=0
+    output=$(cd "${APP_DIR}" && node scripts/sync-bio-records.js --apply 2>&1) || bio_rc=$?
+    if [ "${bio_rc}" -ne 0 ]; then
       log "sync-bio-records FAILED: ${output}"
       send_tg_alert "❌ Биографии: сбой сверки рекордов"
-      exit 1
-    }
-    log "sync-bio-records: ${output}"
+    else
+      log "sync-bio-records: ${output}"
+    fi
+    bio_updated="$(extract_json_number "${output##*$'\n'}" "updated")"
+    if [ "${records_updated}" != "0" ] || [ "${bio_updated:-0}" != "0" ]; then
+      if response=$(call_api "/api/cron/revalidate" "{\"paths\":[${RECORD_PATHS}]}"); then
+        log "sync-bio-records revalidate HTTP $(echo "$response" | tail -n1)"
+      else
+        rc=$?
+        log "sync-bio-records revalidate FAILED ($(describe_curl_failure "${rc}"))"
+      fi
+    fi
+    if [ "${bio_rc}" -ne 0 ]; then exit 1; fi
     ;;
 
   indexnow)
@@ -509,6 +537,12 @@ case "${TASK}" in
     rm -f "${failed_marker}"
     log "event-night sync: $(echo "${output}" | tail -n 1)"
 
+    paths='"/events/[slug]","/predictions/[eventSlug]/[fightSlug]","/predictions","/events","/results","/"'
+    records_updated="$(sync_fighter_records --event-night 180s)"
+    if [ "${records_updated}" != "0" ]; then
+      paths="${paths},${RECORD_PATHS}"
+    fi
+
     # Коэффициенты — раз в час: до начала карда линия ещё двигается, а с его
     # началом sync-fight-odds её замораживает.
     if [ "$((10#$(date '+%M')))" -lt 15 ]; then
@@ -516,7 +550,6 @@ case "${TASK}" in
       log "event-night odds: $(echo "${odds_output}" | tail -n 1)"
     fi
 
-    paths='"/events/[slug]","/predictions/[eventSlug]/[fightSlug]","/predictions","/events","/results","/"'
     for slug in ${slugs}; do
       paths="${paths},\"/events/${slug}\""
     done

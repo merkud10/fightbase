@@ -4,11 +4,15 @@ const { PrismaClient } = require("@prisma/client");
 
 const { parseArgs } = require("./fighter-import-utils");
 const { fighterNameKey, findExactFighterMatch, findFighterByNameKey } = require("./fighter-name-matching");
+const { getEspnCompetitorId, isNamedCompetitor } = require("./espn-roster-utils");
 const { parseResultTime } = require("./espn-result-time");
 const { resolveWinnerlessResults } = require("./espn-winnerless-result");
 const { planExistingFightUpdate } = require("./fight-card-update");
 
 const prisma = new PrismaClient();
+const FIGHTER_SELECT = { id: true, slug: true, name: true, espnId: true };
+
+class FighterIdentityConflict extends Error {}
 
 const ESPN_SCOREBOARD_URL = "https://site.api.espn.com/apis/site/v2/sports/mma/ufc/scoreboard";
 
@@ -39,12 +43,12 @@ function slugify(text) {
     .replace(/^-|-$/g, "");
 }
 
-async function generateFightSlug(fighterASlug, fighterBSlug) {
+async function generateFightSlug(fighterASlug, fighterBSlug, db) {
   const baseSlug = `${slugify(fighterASlug)}-vs-${slugify(fighterBSlug)}`;
   let slug = baseSlug;
   let counter = 2;
 
-  while (await prisma.fight.findUnique({ where: { slug } })) {
+  while (await db.fight.findUnique({ where: { slug } })) {
     slug = `${baseSlug}-${counter}`;
     counter++;
   }
@@ -114,6 +118,11 @@ function inferStage(reversedIndex, total) {
   return "early_prelims";
 }
 
+function parseFightCompetitor(competitor) {
+  const name = competitor.athlete?.displayName || competitor.athlete?.fullName || "Unknown";
+  return { name, slug: slugify(name), espnId: getEspnCompetitorId(competitor) };
+}
+
 function parseFightsFromEspn(data) {
   const event = data.events?.[0];
   if (!event) return [];
@@ -151,16 +160,8 @@ function parseFightsFromEspn(data) {
       boutOrder,
       isMainEvent: boutOrder === 1,
       weightClass: weightClass || "Unknown",
-      fighterA: {
-        name: fighterA.athlete?.displayName || fighterA.athlete?.fullName || "Unknown",
-        slug: slugify(fighterA.athlete?.displayName || "unknown"),
-        espnId: fighterA.athlete?.id ? String(fighterA.athlete.id) : null
-      },
-      fighterB: {
-        name: fighterB.athlete?.displayName || fighterB.athlete?.fullName || "Unknown",
-        slug: slugify(fighterB.athlete?.displayName || "unknown"),
-        espnId: fighterB.athlete?.id ? String(fighterB.athlete.id) : null
-      },
+      fighterA: parseFightCompetitor(fighterA),
+      fighterB: parseFightCompetitor(fighterB),
       espnEventId: event.id ? String(event.id) : null,
       espnCompetitionId: comp.id ? String(comp.id) : null,
       hasResult: isCompleted,
@@ -175,89 +176,110 @@ function parseFightsFromEspn(data) {
   return fights;
 }
 
-async function findFighterByName(name) {
+async function findFighterByName(name, db) {
   const slug = slugify(name);
   const fighterToMatch = { name, slug };
 
-  const bySlug = await prisma.fighter.findUnique({
+  const bySlug = await db.fighter.findUnique({
     where: { slug },
-    select: { id: true, slug: true, name: true }
+    select: FIGHTER_SELECT
   });
   if (bySlug) return findExactFighterMatch(fighterToMatch, [bySlug]);
 
-  const byName = await prisma.fighter.findMany({
+  const byName = await db.fighter.findMany({
     where: { name: { equals: name.trim(), mode: "insensitive" } },
-    select: { id: true, slug: true, name: true }
+    select: FIGHTER_SELECT
   });
+  if (byName.length > 1) throw new FighterIdentityConflict(`Ambiguous fighter name: ${name}`);
   return findExactFighterMatch(fighterToMatch, byName);
 }
 
 // «Michael Aswell Jr.» при живом профиле «Michael Aswell», «Liu Ce» при «Ce Liu»:
 // буквальное сравнение имён таких бойцов не находило и заводило пустой дубль.
-async function findFighterByNameVariants(name) {
-  const longest = fighterNameKey(name)
+async function findFighterByNameVariants(name, db) {
+  const key = fighterNameKey(name);
+  const longest = key
     .split(" ")
     .sort((a, b) => b.length - a.length)[0];
   if (!longest || longest.length < 3) return null;
 
-  const candidates = await prisma.fighter.findMany({
+  const candidates = await db.fighter.findMany({
     where: { name: { contains: longest, mode: "insensitive" } },
-    select: { id: true, slug: true, name: true }
+    select: FIGHTER_SELECT
   });
-  return findFighterByNameKey(name, candidates);
+  const match = findFighterByNameKey(name, candidates);
+  if (!match && candidates.some((fighter) => fighterNameKey(fighter.name) === key)) {
+    throw new FighterIdentityConflict(`Ambiguous fighter name: ${name}`);
+  }
+  return match;
 }
 
-async function ensureFighter(name, espnId = null) {
+async function findExistingFighter(name, espnId, db) {
   if (espnId) {
-    const byEspnId = await prisma.fighter.findUnique({
+    const byEspnId = await db.fighter.findUnique({
       where: { espnId },
-      select: { id: true, slug: true, name: true }
+      select: FIGHTER_SELECT
     });
     if (byEspnId) return byEspnId;
   }
-
-  const existing = (await findFighterByName(name)) ?? (await findFighterByNameVariants(name));
-  if (existing) return existing;
-
-  const slug = slugify(name);
-  let uniqueSlug = slug;
-  let counter = 2;
-  while (await prisma.fighter.findUnique({ where: { slug: uniqueSlug } })) {
-    uniqueSlug = `${slug}-${counter}`;
-    counter++;
+  const match = (await findFighterByName(name, db)) ?? (await findFighterByNameVariants(name, db));
+  if (espnId && match?.espnId && match.espnId !== espnId) {
+    throw new FighterIdentityConflict(`ESPN ID conflict for ${name}: expected ${espnId}, stored ${match.espnId}`);
   }
+  return match;
+}
 
-  const promotion = await prisma.promotion.findUnique({ where: { slug: "ufc" } });
+async function ensureFighter(name, espnId = null, db = prisma) {
+  if (!isNamedCompetitor(name)) espnId = null;
+  const existing = await findExistingFighter(name, espnId, db);
+  const slug = slugify(name);
+  const key = fighterNameKey(name);
+  try {
+    if (existing) {
+      // Совпадения слага достаточно для старого боя, но не для привязки ID.
+      if (!espnId || existing.espnId || !key || fighterNameKey(existing.name) !== key) return existing;
+      return await db.fighter.update({
+        where: { id: existing.id, name: existing.name, AND: { espnId: existing.espnId ?? null } },
+        data: { espnId },
+        select: FIGHTER_SELECT
+      });
+    }
 
-  const fighter = await prisma.fighter.create({
-    data: {
-      slug: uniqueSlug,
-      name,
-      espnId,
-      status: "active",
-      country: "",
-      record: "",
-      weightClass: "",
-      bio: "",
-      age: 0,
-      heightCm: 0,
-      reachCm: 0,
-      team: "",
-      style: "",
-      promotionId: promotion?.id ?? ""
-    },
-    select: { id: true, slug: true, name: true }
-  });
-
-  console.log(`  [new fighter] ${name} -> ${uniqueSlug}`);
-  return fighter;
+    const promotion = await db.promotion.findUnique({ where: { slug: "ufc" } });
+    const fighter = await db.fighter.create({
+      data: {
+        slug, name, espnId,
+        status: "active",
+        country: "",
+        record: "",
+        weightClass: "",
+        bio: "",
+        age: 0,
+        heightCm: 0,
+        reachCm: 0,
+        team: "",
+        style: "",
+        promotionId: promotion?.id ?? ""
+      },
+      select: FIGHTER_SELECT
+    });
+    console.log(`  [new fighter] ${name} -> ${slug}`);
+    return fighter;
+  } catch (error) {
+    // Параллельный импорт мог создать карточку или занять ID. Перечитываем
+    // результат без повторной записи и без создания дубля со слагом «-2».
+    if (error?.code !== "P2002" && error?.code !== "P2025") throw error;
+    const current = await findExistingFighter(name, espnId, db);
+    if (current && (!existing || current.id === existing.id) && fighterNameKey(current.name) === key) return current;
+    throw new FighterIdentityConflict(`Concurrent fighter change for ${name} (ESPN ${espnId})`);
+  }
 }
 
 function buildFightKey(fighterAId, fighterBId) {
   return [fighterAId, fighterBId].sort().join(":");
 }
 
-async function syncEventFightCard(event) {
+async function syncEventFightCard(event, db = prisma, loadJson = fetchJson) {
   const eventDate = new Date(event.date);
   const datesToTry = [];
 
@@ -271,7 +293,7 @@ async function syncEventFightCard(event) {
 
   for (const d of datesToTry) {
     try {
-      const data = await fetchJson(`${ESPN_SCOREBOARD_URL}?dates=${d}`);
+      const data = await loadJson(`${ESPN_SCOREBOARD_URL}?dates=${d}`);
       parsedFights = parseFightsFromEspn(data);
       if (parsedFights.length > 0) break;
     } catch (error) {
@@ -289,9 +311,9 @@ async function syncEventFightCard(event) {
     };
   }
 
-  await resolveWinnerlessResults(parsedFights, fetchJson);
+  await resolveWinnerlessResults(parsedFights, loadJson);
 
-  const existingFights = await prisma.fight.findMany({
+  const existingFights = await db.fight.findMany({
     where: { eventId: event.id },
     include: {
       fighterA: { select: { id: true, slug: true } },
@@ -304,10 +326,20 @@ async function syncEventFightCard(event) {
 
   let created = 0;
   let updated = 0;
+  let conflicts = 0;
 
   for (const parsedFight of parsedFights) {
-    const fighterA = await ensureFighter(parsedFight.fighterA.name, parsedFight.fighterA.espnId);
-    const fighterB = await ensureFighter(parsedFight.fighterB.name, parsedFight.fighterB.espnId);
+    let fighterA, fighterB;
+    try {
+      fighterA = await ensureFighter(parsedFight.fighterA.name, parsedFight.fighterA.espnId, db);
+      fighterB = await ensureFighter(parsedFight.fighterB.name, parsedFight.fighterB.espnId, db);
+      if (fighterA.id === fighterB.id) throw new FighterIdentityConflict(`Same fighter on both sides: ${fighterA.slug}`);
+    } catch (error) {
+      if (!(error instanceof FighterIdentityConflict)) throw error;
+      conflicts++;
+      console.warn(`[skipped fight] ${event.slug} ${parsedFight.espnCompetitionId}: ${error.message}`);
+      continue;
+    }
     const key = buildFightKey(fighterA.id, fighterB.id);
     seenKeys.add(key);
 
@@ -335,9 +367,9 @@ async function syncEventFightCard(event) {
     if (existing) {
       const updateData = planExistingFightUpdate(data);
       if (!existing.slug) {
-        updateData.slug = await generateFightSlug(fighterA.slug, fighterB.slug);
+        updateData.slug = await generateFightSlug(fighterA.slug, fighterB.slug, db);
       }
-      await prisma.fight.update({
+      await db.fight.update({
         where: { id: existing.id },
         data: updateData
       });
@@ -345,12 +377,13 @@ async function syncEventFightCard(event) {
       continue;
     }
 
-    data.slug = await generateFightSlug(fighterA.slug, fighterB.slug);
-    await prisma.fight.create({ data });
+    data.slug = await generateFightSlug(fighterA.slug, fighterB.slug, db);
+    await db.fight.create({ data });
     created += 1;
   }
 
-  const staleFightIds = existingFights
+  // При неполном сопоставлении отсутствие пары ещё не означает отмену боя.
+  const staleFightIds = conflicts ? [] : existingFights
     .filter((fight) => !seenKeys.has(buildFightKey(fight.fighterAId, fight.fighterBId)))
     .map((fight) => fight.id);
 
@@ -367,14 +400,14 @@ async function syncEventFightCard(event) {
     );
     for (const fight of staleScheduled) {
       const [fighterAId, fighterBId] = [fight.fighterAId, fight.fighterBId].sort();
-      await prisma.pinnedComparePair.upsert({
+      await db.pinnedComparePair.upsert({
         where: { fighterAId_fighterBId: { fighterAId, fighterBId } },
         create: { fighterAId, fighterBId, reason: "cancelled-fight" },
         update: {}
       });
     }
 
-    await prisma.fight.deleteMany({
+    await db.fight.deleteMany({
       where: {
         id: { in: staleFightIds },
         status: "scheduled"
@@ -382,9 +415,9 @@ async function syncEventFightCard(event) {
     });
   }
 
-  const allFightsCompleted = parsedFights.length > 0 && parsedFights.every((f) => f.hasResult);
+  const allFightsCompleted = conflicts === 0 && parsedFights.length > 0 && parsedFights.every((f) => f.hasResult);
   if (allFightsCompleted && event.status !== "completed") {
-    await prisma.event.update({
+    await db.event.update({
       where: { id: event.id },
       data: { status: "completed" }
     });
@@ -395,6 +428,7 @@ async function syncEventFightCard(event) {
     created,
     updated,
     removed: staleFightIds.length,
+    conflicts,
     skipped: false,
     completedEvent: allFightsCompleted
   };
@@ -461,11 +495,15 @@ async function main() {
   console.log(`Skipped: ${skipped}`);
 }
 
-main()
-  .catch((error) => {
-    console.error(error.message || error);
-    process.exit(1);
-  })
-  .finally(async () => {
-    await prisma.$disconnect();
-  });
+if (require.main === module) {
+  main()
+    .catch((error) => {
+      console.error(error.message || error);
+      process.exit(1);
+    })
+    .finally(async () => {
+      await prisma.$disconnect();
+    });
+}
+
+module.exports = { ensureFighter, parseFightsFromEspn, syncEventFightCard };

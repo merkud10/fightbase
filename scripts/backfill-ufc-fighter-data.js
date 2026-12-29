@@ -4,7 +4,7 @@ const { PrismaClient } = require("@prisma/client");
 
 const { fetchText, parseArgs, saveRecentFights, titleCase } = require("./fighter-import-utils");
 const { persistImageLocally } = require("./local-image-store");
-const { parseUfcProfile, parseUfcRecentFights } = require("./sync-ufc-roster");
+const { parseUfcProfile, parseUfcRecentFights, planUfcRecordUpdate } = require("./sync-ufc-roster");
 
 const prisma = new PrismaClient();
 
@@ -67,8 +67,9 @@ async function main() {
     }).catch(() => profile.photoUrl || fighter.photoUrl || null);
     const recentFights = parseUfcRecentFights(html, fighter.slug, profile.name, titleCase(profile.weightClass || fighter.weightClass || ""));
 
+    const change = planUfcRecordUpdate(fighter, profile.record);
     await prisma.fighter.update({
-      where: { id: fighter.id },
+      where: change.where,
       data: {
         name: profile.name,
         nameRu: profile.nameRu,
@@ -77,7 +78,7 @@ async function main() {
         country: profile.country || fighter.country,
         weightClass: titleCase(profile.weightClass || fighter.weightClass),
         status: profile.status,
-        record: profile.record || fighter.record,
+        ...change.data,
         age: profile.age || fighter.age,
         heightCm: profile.heightCm || fighter.heightCm,
         reachCm: profile.reachCm || fighter.reachCm,

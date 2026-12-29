@@ -3,6 +3,7 @@
 const https = require("https");
 
 const { PrismaClient } = require("@prisma/client");
+const { normalizeRecord } = require("./fighter-record");
 const { persistImageLocally } = require("./local-image-store");
 
 const prisma = new PrismaClient();
@@ -464,13 +465,11 @@ async function main() {
       country: fighter.country,
       weightClass: fighter.weightClass,
       status: fighter.status,
-      record: fighter.record,
       age: fighter.age,
       heightCm: fighter.heightCm,
       reachCm: fighter.reachCm,
       team: fighter.team,
       style: fighter.style,
-      bio: fighter.bio,
       promotionId
     };
 
@@ -487,8 +486,10 @@ async function main() {
       updated += 1;
       console.log(`Updated fighter: ${fighter.name}`);
     } else {
+      // Статичные рекорды и биографии нужны только для первого заполнения.
+      // Повторный запуск не должен откатывать синхронизацию или правки редактора.
       await prisma.fighter.create({
-        data: payload
+        data: { ...payload, record: normalizeRecord(fighter.record) ?? "", bio: fighter.bio }
       });
       created += 1;
       console.log(`Created fighter: ${fighter.name}`);

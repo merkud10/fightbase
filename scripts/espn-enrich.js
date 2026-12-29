@@ -5,6 +5,7 @@
 
 const { normalizeCountry } = require("./fighter-import-utils");
 const { extractEspnAthleteProfile } = require("./espn-roster-utils");
+const { canAdvanceRecord, hasRecord, normalizeRecord, sameEspnAthlete } = require("./fighter-record");
 const imageStore = require("./local-image-store");
 
 const ATHLETE_URL = "https://site.web.api.espn.com/apis/common/v3/sports/mma/athletes";
@@ -72,16 +73,11 @@ function needsEspnBackfill(fighter) {
 // или с пробелами в полях, которые ESPN отдаёт. Бойцы-замены на коротком
 // уведомлении создаются пустыми и попадают сюда (Павел Андруска, 09.2026).
 function isProfileIncomplete(fighter) {
-  return !fighter.espnId || !String(fighter.record || "").trim() || needsEspnBackfill(fighter);
+  return !fighter.espnId || !hasRecord(fighter.record) || needsEspnBackfill(fighter);
 }
 
-// Что ESPN отдаёт заведомо мусорным: рекорд «0-0-0» у бойца с боями, стойка
-// «--», а гражданство у ESPN бывает просто неверным (Брендан Аллен — «Brazil»),
-// поэтому страну только заполняем, но никогда не перезаписываем.
-function isUsableRecord(record) {
-  return Boolean(record) && record !== "0-0-0";
-}
-
+// ESPN отдаёт «--» вместо стойки. Страну только заполняем, поскольку
+// гражданство у ESPN бывает неверным (Брендан Аллен — «Brazil»).
 function isUsableStyle(style) {
   const value = String(style || "").trim();
   return Boolean(value) && !/^-+$/.test(value);
@@ -91,9 +87,19 @@ async function enrichFighter(prisma, fighter, espnId, dryRun) {
   const payload = await fetchJson(`${ATHLETE_URL}/${espnId}`);
   const profile = extractEspnAthleteProfile(payload);
 
-  const data = { espnId };
+  // Для новой привязки и рекорда нужны совпадение ID и подтверждённое имя.
+  // Без имени разрешаем дополнить прочие поля только при уже известном ID.
+  const matched = sameEspnAthlete(fighter, espnId, profile);
+  const linkedWithoutName = !profile.name && fighter.espnId && fighter.espnId === String(espnId)
+    && fighter.espnId === profile.espnId;
+  if (!matched && !linkedWithoutName) {
+    throw new Error(`ESPN athlete mismatch for ${fighter.slug}: requested ${espnId}, got ${profile.espnId} (${profile.name || "no name"})`);
+  }
 
-  if (isUsableRecord(profile.record)) data.record = profile.record;
+  const data = { espnId: profile.espnId };
+  if (matched && canAdvanceRecord(fighter.record, profile.record)) {
+    data.record = normalizeRecord(profile.record);
+  }
   if (profile.age) data.age = profile.age;
   if (profile.heightCm) data.heightCm = profile.heightCm;
   if (profile.reachCm) data.reachCm = profile.reachCm;
@@ -135,7 +141,12 @@ async function enrichFighter(prisma, fighter, espnId, dryRun) {
   } else {
     // Сохраняем прежнее обновление updatedAt даже без новых данных: оба скрипта
     // начинают со старых карточек, иначе холостые записи будут постоянно занимать лимит.
-    await prisma.fighter.update({ where: { id: fighter.id }, data: { ...changes, espnId } });
+    // Не затираем параллельную смену привязки или рекорда. В AND можно
+    // проверить espnId на null при первой привязке карточки.
+    await prisma.fighter.update({
+      where: { id: fighter.id, record: fighter.record, AND: { espnId: fighter.espnId ?? null } },
+      data: { ...changes, espnId: profile.espnId }
+    });
   }
 
   return { changedFields, filledFields, photoError };

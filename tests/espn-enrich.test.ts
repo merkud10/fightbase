@@ -47,11 +47,20 @@ test("ESPN и сайт одинаково исключают силуэты, л�
 });
 
 function mockEnrichment(context: TestContext, athlete: Record<string, unknown> = {}) {
-  context.mock.method(globalThis, "fetch", async () => new Response(JSON.stringify({ athlete: { id: "333", ...athlete } })));
+  const payload = { athlete: { id: "333", displayName: "Islam Makhachev", ...athlete } };
+  context.mock.method(globalThis, "fetch", async () => new Response(JSON.stringify(payload)));
   const image = context.mock.method(imageStore, "persistImageLocally", async () => "/media/fighters/new-photo.png");
   const update = context.mock.fn(async (_input: unknown) => ({}));
   const log = context.mock.method(console, "log", () => {});
   return { prisma: { fighter: { update } }, update, image, log };
+}
+
+function currentProfile(fighter: { id: string; record: string; espnId: string | null }) {
+  return { id: fighter.id, record: fighter.record, AND: { espnId: fighter.espnId } };
+}
+
+function recordSummary(displayValue: string) {
+  return { statistics: [{ type: "wins-losses-draws", displayValue }] };
 }
 
 test("enrichFighter заменяет силуэт настоящим фото и сообщает заполненное поле", async (context) => {
@@ -60,7 +69,7 @@ test("enrichFighter заменяет силуэт настоящим фото и
   const result = await enrichFighter(fixture.prisma, fighter, fighter.espnId, false);
   assert.deepEqual(result, { changedFields: ["photoUrl"], filledFields: ["photoUrl"], photoError: null });
   assert.deepEqual(fixture.update.mock.calls[0]?.arguments[0], {
-    where: { id: fighter.id }, data: { photoUrl: "/media/fighters/new-photo.png", espnId: fighter.espnId }
+    where: currentProfile(fighter), data: { photoUrl: "/media/fighters/new-photo.png", espnId: fighter.espnId }
   });
   assert.equal(fixture.image.mock.callCount(), 1);
 });
@@ -80,16 +89,82 @@ test("enrichFighter не считает отсутствие данных зап
   const result = await enrichFighter(fixture.prisma, fighter, fighter.espnId, false);
   assert.deepEqual(result, { changedFields: [], filledFields: [], photoError: null });
   assert.deepEqual(fixture.update.mock.calls[0]?.arguments[0], {
-    where: { id: fighter.id }, data: { espnId: fighter.espnId }
+    where: currentProfile(fighter), data: { espnId: fighter.espnId }
   });
 });
 
 test("enrichFighter отличает обновление рекорда от заполнения отсутствующего зала", async (context) => {
-  const fixture = mockEnrichment(context, { statsSummary: { statistics: [{ type: "wins-losses-draws", displayValue: "30-1-0" }] } });
+  const fixture = mockEnrichment(context, { statsSummary: recordSummary("30-1") });
   const fighter = { ...completeFighter(), team: "" };
   const result = await enrichFighter(fixture.prisma, fighter, fighter.espnId, false);
   assert.deepEqual(result.changedFields, ["record"]);
   assert.deepEqual(result.filledFields, []);
+  assert.deepEqual(fixture.update.mock.calls[0]?.arguments[0], {
+    where: currentProfile(fighter), data: { espnId: fighter.espnId, record: "30-1-0" }
+  });
+});
+
+test("enrichFighter сверяет fullName и привязывает только свободную карточку с прежним рекордом", async (context) => {
+  const fixture = mockEnrichment(context, {
+    id: 333, displayName: null, fullName: "Ilia Topuria", statsSummary: recordSummary("17-1-0")
+  });
+  const fighter = { ...completeFighter(), name: "Ilia Topuria", slug: "ilia-topuria", espnId: null, record: "17-0" };
+  await enrichFighter(fixture.prisma, fighter, "333", false);
+  assert.deepEqual(fixture.update.mock.calls[0]?.arguments[0], {
+    where: { id: fighter.id, record: "17-0", AND: { espnId: null } },
+    data: { espnId: "333", record: "17-1-0" }
+  });
+});
+
+test("enrichFighter не повторяет запись без проверок после конфликта Prisma", async (context) => {
+  const fixture = mockEnrichment(context, { statsSummary: recordSummary("30-1-0") });
+  const fighter = completeFighter();
+  const conflict = Object.assign(new Error("Record to update not found"), { code: "P2025" });
+  fixture.update.mock.mockImplementation(async () => { throw conflict; });
+  await assert.rejects(enrichFighter(fixture.prisma, fighter, fighter.espnId, false), { code: "P2025" });
+  assert.equal(fixture.update.mock.callCount(), 1);
+});
+
+test("enrichFighter не затирает рекорд при регрессии, равенстве или пересмотре исхода", async (context) => {
+  const fixture = mockEnrichment(context, { statsSummary: recordSummary("29-1") });
+  for (const record of ["30-1-0", "29-1-0", "28-2-0", "28-1-1"]) {
+    const fighter = { ...completeFighter(), record };
+    const result = await enrichFighter(fixture.prisma, fighter, fighter.espnId, false);
+    assert.deepEqual(result.changedFields, []);
+    assert.deepEqual(fixture.update.mock.calls.at(-1)?.arguments[0], {
+      where: currentProfile(fighter), data: { espnId: fighter.espnId }
+    });
+  }
+});
+
+test("enrichFighter отклоняет чужое имя или ID до загрузки фото и записи в базу", async (context) => {
+  const fixture = mockEnrichment(context, {
+    statsSummary: recordSummary("30-1-0"), headshot: { href: "https://a.espncdn.com/photo.png" }
+  });
+  const fighter = { ...completeFighter(), photoUrl: null };
+  const other = { ...fighter, name: "Ilia Topuria", slug: "ilia-topuria" };
+  for (const [candidate, id] of [
+    [other, "333"], [{ ...other, espnId: null }, "333"],
+    [{ ...fighter, espnId: "444" }, "333"], [{ ...fighter, espnId: null }, "444"]
+  ] as const) {
+    await assert.rejects(enrichFighter(fixture.prisma, candidate, id, false), /ESPN athlete mismatch/);
+  }
+  assert.equal(fixture.image.mock.callCount(), 0);
+  assert.equal(fixture.update.mock.callCount(), 0);
+});
+
+test("enrichFighter без имени не меняет рекорд и не создаёт привязку", async (context) => {
+  const fixture = mockEnrichment(context, {
+    displayName: null, age: 35, statsSummary: recordSummary("30-1-0")
+  });
+  const fighter = completeFighter();
+  await assert.rejects(enrichFighter(fixture.prisma, { ...fighter, espnId: null }, "333", false), /ESPN athlete mismatch/);
+  const result = await enrichFighter(fixture.prisma, fighter, fighter.espnId, false);
+  assert.deepEqual(result.changedFields, ["age"]);
+  assert.equal(fixture.update.mock.callCount(), 1);
+  assert.deepEqual(fixture.update.mock.calls[0]?.arguments[0], {
+    where: currentProfile(fighter), data: { espnId: fighter.espnId, age: 35 }
+  });
 });
 
 test("enrichFighter сообщает ошибку фото и сохраняет полученные текстовые данные", async (context) => {
@@ -99,7 +174,7 @@ test("enrichFighter сообщает ошибку фото и сохраняет
   const result = await enrichFighter(fixture.prisma, fighter, fighter.espnId, false);
   assert.deepEqual(result, { changedFields: ["team"], filledFields: ["team"], photoError: "Image download HTTP 403" });
   assert.deepEqual(fixture.update.mock.calls[0]?.arguments[0], {
-    where: { id: fighter.id }, data: { team: "New Team", espnId: fighter.espnId }
+    where: currentProfile(fighter), data: { team: "New Team", espnId: fighter.espnId }
   });
 });
 
@@ -138,7 +213,7 @@ test("enrichFighter не перезаписывает заполненную с�
   const result = await enrichFighter(fixture.prisma, fighter, fighter.espnId, false);
   assert.deepEqual(result.changedFields, []);
   assert.deepEqual(fixture.update.mock.calls[0]?.arguments[0], {
-    where: { id: fighter.id }, data: { espnId: fighter.espnId }
+    where: currentProfile(fighter), data: { espnId: fighter.espnId }
   });
 });
 
@@ -165,6 +240,7 @@ test("isProfileIncomplete отбирает карточки без привяз�
   assert.equal(isProfileIncomplete(completeFighter()), false);
   assert.equal(isProfileIncomplete({ ...completeFighter(), espnId: null }), true);
   assert.equal(isProfileIncomplete({ ...completeFighter(), record: "" }), true);
+  assert.equal(isProfileIncomplete({ ...completeFighter(), record: "0-0-0" }), true);
   assert.equal(isProfileIncomplete({ ...completeFighter(), heightCm: 0 }), true);
 });
 
