@@ -17,6 +17,7 @@
 const { PrismaClient } = require("@prisma/client");
 
 const { transliterateName } = require("./fighter-import-utils");
+const { getEspnCompetitorId, isNamedCompetitor } = require("./espn-roster-utils");
 
 const prisma = new PrismaClient();
 
@@ -134,11 +135,52 @@ function parseMethod(competition) {
   return null;
 }
 
-async function collectEspnFights(months) {
+// null означает неоднозначное соответствие. Повтор одного и того же значения
+// (боец выходил несколько раз за период) неоднозначности не создаёт.
+function rememberUnique(map, key, value) {
+  if (!map.has(key)) map.set(key, value);
+  else if (map.get(key) !== value) map.set(key, null);
+}
+
+function createHistoryMatcher(fighters, participants) {
+  const byEspnId = new Map();
+  const byName = new Map();
+  const sourceIdByName = new Map();
+  const candidateBySourceId = new Map();
+  for (const fighter of fighters) {
+    if (fighter.espnId) rememberUnique(byEspnId, String(fighter.espnId), fighter);
+    const key = normalizeName(fighter.name);
+    if (key && isNamedCompetitor(fighter.name)) rememberUnique(byName, key, fighter);
+  }
+
+  // Проверяем весь период до первой вставки. У двух Bruno Silva разные ID,
+  // а в части боёв ID нет. Одно имя ESPN также может записывать по-разному.
+  for (const { espnId, name } of participants) {
+    const key = normalizeName(name);
+    if (!espnId || !key) continue;
+    rememberUnique(sourceIdByName, key, espnId);
+    if (byName.has(key)) rememberUnique(candidateBySourceId, espnId, byName.get(key));
+  }
+
+  return ({ espnId, name }) => {
+    if (espnId && byEspnId.has(espnId)) return byEspnId.get(espnId);
+    const key = normalizeName(name);
+    const candidate = byName.get(key);
+    const sourceId = sourceIdByName.get(key);
+    if (!candidate || sourceId === null || (espnId && espnId !== sourceId)) return null;
+    if (!sourceId) return candidate;
+    if (candidate.espnId && String(candidate.espnId) !== sourceId) return null;
+    if (byEspnId.has(sourceId) && byEspnId.get(sourceId) !== candidate) return null;
+    return candidateBySourceId.get(sourceId) === candidate ? candidate : null;
+  };
+}
+
+async function collectEspnFights(months, request = fetch) {
   const fights = [];
+  const participants = [];
 
   for (const window of buildMonthWindows(months)) {
-    const response = await fetch(`${SCOREBOARD_URL}?dates=${window}`);
+    const response = await request(`${SCOREBOARD_URL}?dates=${window}`);
     if (!response.ok) {
       continue;
     }
@@ -147,18 +189,21 @@ async function collectEspnFights(months) {
 
     for (const event of payload.events || []) {
       for (const competition of event.competitions || []) {
-        if (competition.status?.type?.completed !== true) {
-          continue;
-        }
-
-        const competitors = competition.competitors || [];
-        if (competitors.length !== 2) {
+        const competitors = (competition.competitors || []).map((competitor) => ({
+          espnId: getEspnCompetitorId(competitor),
+          name: competitor.athlete?.displayName || competitor.athlete?.fullName || "",
+          won: competitor.winner === true
+        }));
+        // Даже в бою без исхода может обнаружиться тёзка участника архива.
+        participants.push(...competitors);
+        if (competition.status?.type?.completed !== true || competitors.length !== 2 ||
+            !competitors.every((competitor) => isNamedCompetitor(competitor.name))) {
           continue;
         }
 
         // Ничьи и несостоявшиеся бои флага winner не имеют — исход по ним
         // не определить, поэтому пропускаем, а не угадываем.
-        if (!competitors.some((competitor) => competitor.winner === true)) {
+        if (competitors[0].won === competitors[1].won) {
           continue;
         }
 
@@ -169,17 +214,13 @@ async function collectEspnFights(months) {
           time: competition.status?.displayClock || null,
           weightClass: competition.type?.abbreviation || null,
           method: parseMethod(competition),
-          competitors: competitors.map((competitor) => ({
-            espnId: competitor.id ? String(competitor.id) : null,
-            name: competitor.athlete?.displayName || "",
-            won: competitor.winner === true
-          }))
+          competitors
         });
       }
     }
   }
 
-  return fights;
+  return { fights, participants };
 }
 
 async function main() {
@@ -190,14 +231,8 @@ async function main() {
     select: { id: true, slug: true, name: true, espnId: true, recentFights: { select: { id: true, opponentName: true, date: true, result: true, method: true, round: true, time: true } } }
   });
 
-  const byEspnId = new Map(fighters.filter((fighter) => fighter.espnId).map((fighter) => [String(fighter.espnId), fighter]));
-  const byName = new Map();
-  for (const fighter of fighters) {
-    const key = normalizeName(fighter.name);
-    byName.set(key, byName.has(key) ? null : fighter); // null = имя неоднозначно
-  }
-
-  const espnFights = await collectEspnFights(months);
+  const { fights: espnFights, participants } = await collectEspnFights(months);
+  const match = createHistoryMatcher(fighters, participants);
 
   const creates = [];
   const resultFixes = [];
@@ -211,23 +246,20 @@ async function main() {
   let unmatched = 0;
 
   for (const fight of espnFights) {
+    const matched = fight.competitors.map(match);
+    if (matched[0] && matched[0] === matched[1]) {
+      unmatched += 2;
+      continue;
+    }
     for (const [index, competitor] of fight.competitors.entries()) {
       const opponent = fight.competitors[index === 0 ? 1 : 0];
-
-      let fighter = competitor.espnId ? byEspnId.get(competitor.espnId) : null;
-      if (!fighter) {
-        const candidate = byName.get(normalizeName(competitor.name));
-        if (candidate) {
-          fighter = candidate;
-          if (competitor.espnId && !candidate.espnId && !byEspnId.has(competitor.espnId)) {
-            espnIdBackfill.set(candidate.id, competitor.espnId);
-          }
-        }
-      }
-
+      const fighter = matched[index];
       if (!fighter) {
         unmatched += 1;
         continue;
+      }
+      if (competitor.espnId && !fighter.espnId) {
+        espnIdBackfill.set(fighter.id, competitor.espnId);
       }
 
       const result = competitor.won ? "Победа" : "Поражение";
@@ -343,6 +375,12 @@ async function main() {
     return;
   }
 
+  // Сначала закрепляем ID. Если за время сбора данных профиль уже привязал
+  // другой синк, не перезаписываем его ID и не вносим сомнительную историю.
+  for (const [fighterId, espnId] of espnIdBackfill) {
+    await prisma.fighter.update({ where: { id: fighterId, espnId: null }, data: { espnId } });
+  }
+
   for (const fix of resultFixes) {
     await prisma.fighterRecentFight.update({ where: { id: fix.id }, data: { result: fix.to } });
   }
@@ -355,10 +393,6 @@ async function main() {
   for (const row of creates) {
     const { slug, ...data } = row;
     await prisma.fighterRecentFight.create({ data });
-  }
-
-  for (const [fighterId, espnId] of espnIdBackfill) {
-    await prisma.fighter.update({ where: { id: fighterId }, data: { espnId } }).catch(() => {});
   }
 
   console.log(JSON.stringify(summary, null, 1));
@@ -375,4 +409,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { normalizeName, looksLikeSamePerson, buildMonthWindows, parseMethod };
+module.exports = { normalizeName, looksLikeSamePerson, buildMonthWindows, parseMethod, createHistoryMatcher, collectEspnFights };

@@ -125,6 +125,16 @@ test("карточка и Q&A-абзац об одном бое схлопыва
   assert.equal(fights[0].result, "Поражение");
 });
 
+test("отменённое решение из справки UFC не возвращает победу", () => {
+  const qna = '<div class="field--name-qna-ufc"><div class="field__item">' +
+    "<p><strong>UFC Fight Night</strong> (2/21/26) Idiris won a three round unanimous decision over Ode' Osbourne, overturned to a No Contest</p>" +
+    "</div></div>";
+  const fights = parseUfcRecentFights(qna, "alibi-idiris", "Alibi Idiris", "Flyweight");
+  assert.equal(fights.length, 1);
+  assert.equal(fights[0].result, "Несостоявшийся бой");
+  assert.equal(fights[0].opponentName, "Ode' Osbourne");
+});
+
 test("ничья и no contest не читаются как победа", () => {
   const draw = parseUfcRecentFights(
     wrap(

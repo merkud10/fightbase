@@ -292,6 +292,11 @@ function inferResultFromNotes(notes) {
     return "";
   }
 
+  // В Q&A UFC отменённая победа всё ещё начинается со слова «won».
+  if (/\bno[- ]contest\b/i.test(text)) {
+    return "Несостоявшийся бой";
+  }
+
   // «was stopped by» и «was submitted by» описывают поражение, но содержат
   // те же глаголы, что и победа, — без этой отсечки они попадают в первую ветку.
   const passiveLoss = /\bwas (?:stopped|submitted|knocked out|defeated)\b/i.test(text);
@@ -302,10 +307,6 @@ function inferResultFromNotes(notes) {
 
   if (passiveLoss || /disqualified|lost|was defeated/i.test(text)) {
     return "Поражение";
-  }
-
-  if (/no contest/i.test(text)) {
-    return "Несостоявшийся бой";
   }
 
   return "";
@@ -606,18 +607,11 @@ function parseUfcRecentFights(html, athleteSlug, athleteName, weightClass) {
       })
     );
 
-    const passiveLoss = /\bwas (?:stopped|submitted|knocked out|defeated)\b/i.test(body);
-    const result = !passiveLoss && /won|stopped|submitted|scored/i.test(body)
-      ? "Победа"
-      : passiveLoss || /disqualified|lost|was defeated/i.test(body)
-        ? "Поражение"
-          : /no contest/i.test(body)
-          ? "Несостоявшийся бой"
-          : "Результат уточняется";
+    const result = inferResultFromNotes(body) || "Результат уточняется";
 
     const opponentPattern =
       /(?:over|against|submitted|stopped|by|to)\s+([A-Z][A-Za-z.'\-]+(?:\s+[A-Z][A-Za-z.'\-]+){0,3})(?=\s+(?:via|at|in|to)\b|\.|$)/i;
-    const opponentMatch = body.match(opponentPattern);
+    const opponentMatch = body.split(/,?\s+(?:later\s+)?(?:was\s+)?overturned\b/i)[0].match(opponentPattern);
     const opponentName = normalizeOpponentName(opponentMatch?.[1] || "Соперник не указан");
 
     const roundMatch = body.match(/(?:round|R)(?:\s|\.?)(\d+)/i);

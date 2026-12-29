@@ -2,7 +2,90 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { normalizeName, looksLikeSamePerson, buildMonthWindows, parseMethod } = require("../scripts/sync-fight-history-from-espn.js");
+const { normalizeName, looksLikeSamePerson, buildMonthWindows, parseMethod, createHistoryMatcher, collectEspnFights } =
+  require("../scripts/sync-fight-history-from-espn.js");
+
+const bruno = { name: "Bruno Silva", espnId: "3895544" };
+const namesake = { name: "Bruno Silva", espnId: "4333158" };
+const noId = { name: "Bruno Silva", espnId: null };
+
+test("уже привязанный профиль не получает историю тёзки с другим ESPN ID", () => {
+  const fighter = { ...bruno, id: "local" };
+  const match = createHistoryMatcher([fighter], [namesake, noId]);
+  assert.equal(match(namesake), null);
+  assert.equal(match(noId), null);
+  assert.equal(match({ ...bruno, name: "Bruno Souza Silva" }), fighter);
+});
+
+test("прямые ESPN ID различают двух Bruno Silva, строка без ID остаётся без привязки", () => {
+  const first = { ...bruno, id: "first" };
+  const second = { ...namesake, id: "second" };
+  const match = createHistoryMatcher([first, second], [bruno, namesake, noId]);
+  assert.equal(match(bruno), first);
+  assert.equal(match(namesake), second);
+  assert.equal(match(noId), null);
+  assert.equal(createHistoryMatcher([first, second], [noId])(noId), null);
+});
+
+test("одна пустая карточка и два разных ESPN ID за период не дают ни одной привязки в любом порядке", () => {
+  const empty = { ...noId, id: "empty" };
+  const participants = [noId, bruno, { ...namesake, name: "Brúno Sílva" }];
+  for (const list of [participants, [...participants].reverse()]) {
+    const match = createHistoryMatcher([empty], list);
+    assert.deepEqual(list.map(match), [null, null, null]);
+    const linked = { ...bruno, id: "linked" };
+    const linkedMatch = createHistoryMatcher([linked], list);
+    assert.equal(linkedMatch(bruno), linked);
+    assert.equal(linkedMatch(namesake), null);
+    assert.equal(linkedMatch(noId), null);
+  }
+});
+
+test("уникальное совпадение имени сохраняется при повторных боях и пропуске ESPN ID", () => {
+  const empty = { ...noId, id: "empty" };
+  const participants = [noId, bruno, { ...bruno, name: "Brúno Silva" }];
+  const match = createHistoryMatcher([empty], participants);
+  for (const participant of participants) assert.equal(match(participant), empty);
+  assert.equal(createHistoryMatcher([empty], [noId])(noId), empty);
+  assert.equal(createHistoryMatcher([empty, { ...empty, id: "duplicate" }], [bruno])(bruno), null);
+  assert.equal(match({ name: "", espnId: null }), null);
+});
+
+test("разные варианты имени одного ESPN ID не привязываются к двум пустым карточкам", () => {
+  const alias = { ...bruno, name: "Bruno Souza" };
+  const first = { ...noId, id: "first" };
+  const second = { ...alias, id: "second", espnId: null };
+  const match = createHistoryMatcher([first, second], [bruno, alias, noId]);
+  assert.equal(match(bruno), null);
+  assert.equal(match(alias), null);
+  assert.equal(match(noId), null);
+  const linked = { ...alias, id: "linked" };
+  const existing = createHistoryMatcher([first, linked], [bruno, noId]);
+  assert.equal(existing(bruno), linked);
+  assert.equal(existing(noId), null);
+});
+
+test("даже незавершённый бой из соседнего месяца обнаруживает тёзку до записи истории", async () => {
+  const rival = { id: "888", athlete: { displayName: "Opponent Name" } };
+  function competition(id: string | null, completed: boolean) {
+    return {
+      status: { type: { completed } },
+      competitors: [{ athlete: { displayName: bruno.name, id }, winner: true }, rival]
+    };
+  }
+  const months = [
+    [competition(null, true), competition(bruno.espnId, true)],
+    [competition(namesake.espnId, false)]
+  ];
+  const { fights, participants } = await collectEspnFights(2, async () => ({
+    ok: true, json: async () => ({ events: [{ date: "2026-01-02", competitions: months.shift() }] })
+  }));
+  assert.equal(fights.length, 2);
+  assert.equal(fights[1].competitors[0].espnId, bruno.espnId);
+  const empty = { ...noId, id: "empty" };
+  const match = createHistoryMatcher([empty], participants);
+  for (const fight of fights) assert.equal(match(fight.competitors[0]), null);
+});
 
 test("самостоятельные буквы приводятся к латинице, а не только диакритика", () => {
   assert.equal(normalizeName("Klaudia Syguła"), normalizeName("Klaudia Sygula"));
