@@ -34,9 +34,10 @@ function fight(overrides: Partial<OwnFight>): OwnFight {
 }
 
 const dwcs = { name: "DWCS", slug: "dwcs-10-4", date: new Date("2026-09-15T00:00:00Z") };
+const now = new Date("2026-11-09T12:00:00Z");
 
 test("own fights become history entries with the result seen from the fighter's side", () => {
-  const [entry] = buildHistoryFromOwnFights([fight({})], "self");
+  const [entry] = buildHistoryFromOwnFights([fight({})], "self", now);
   assert.equal(entry?.result, "Поражение");
   assert.equal(entry?.opponentNameRu, "Томас Петерсен");
   assert.equal(entry?.opponentSlug, "thomas-petersen");
@@ -44,10 +45,10 @@ test("own fights become history entries with the result seen from the fighter's 
   assert.equal(entry?.predictionSlug, "gabriel-lorenco-vs-thomas-petersen");
   assert.deepEqual([entry?.method, entry?.round, entry?.time], ["KO/TKO", 3, "4:47"]);
 
-  assert.equal(buildHistoryFromOwnFights([fight({})], "petersen")[0]?.result, "Победа");
-  assert.equal(buildHistoryFromOwnFights([fight({ resultType: "draw", winnerFighterId: null })], "self")[0]?.result, "Ничья");
+  assert.equal(buildHistoryFromOwnFights([fight({})], "petersen", now)[0]?.result, "Победа");
+  assert.equal(buildHistoryFromOwnFights([fight({ resultType: "draw", winnerFighterId: null })], "self", now)[0]?.result, "Ничья");
   assert.equal(
-    buildHistoryFromOwnFights([fight({ resultType: "no_contest", winnerFighterId: null })], "self")[0]?.result,
+    buildHistoryFromOwnFights([fight({ resultType: "no_contest", winnerFighterId: null })], "self", now)[0]?.result,
     "Несостоявшийся бой"
   );
 });
@@ -59,7 +60,7 @@ test("scheduled fights, fights without a known outcome and TBA opponents stay ou
     fight({ id: "c", fighterB: { slug: "opponent-tba", name: "TBA", nameRu: null } }),
     fight({ id: "d", predictionSnapshot: null })
   ];
-  const entries = buildHistoryFromOwnFights(fights, "self");
+  const entries = buildHistoryFromOwnFights(fights, "self", now);
   assert.deepEqual(
     entries.map((entry) => entry.id),
     ["own-d"]
@@ -67,8 +68,27 @@ test("scheduled fights, fights without a known outcome and TBA opponents stay ou
   assert.equal(entries[0]?.predictionSlug, null);
 });
 
+test("conflicting winners, missing results and future or invalid dates cannot become the last fight", () => {
+  const future = new Date(now.getTime() + 1);
+  const bad = [
+    fight({ winnerFighterId: "third" }),
+    fight({ winnerFighterId: null }),
+    fight({ resultType: null }),
+    fight({ resultType: "draw" }),
+    fight({ resultType: "no_contest" }),
+    fight({ fighterBId: "self", winnerFighterId: "self" }),
+    fight({ event: { ...dwcs, date: future } }),
+    fight({ event: { ...dwcs, date: new Date(NaN) } }),
+    fight({ fighterB: { ...petersen, name: "Opponent TBD" } })
+  ];
+  assert.deepEqual(buildHistoryFromOwnFights(bad, "self", now), []);
+  const only = buildHistoryFromOwnFights([fight({ slug: "hero-vs-tba" })], "self", now);
+  assert.equal(only[0]?.predictionSlug, null);
+  assert.deepEqual(mergeOwnFightsIntoHistory([{ date: future }, { date: new Date(NaN) }], only, now), only);
+});
+
 test("own history is sorted from the newest fight", () => {
-  const entries = buildHistoryFromOwnFights([fight({ id: "old", event: dwcs }), fight({ id: "new" })], "self");
+  const entries = buildHistoryFromOwnFights([fight({ id: "old", event: dwcs }), fight({ id: "new" })], "self", now);
   assert.deepEqual(
     entries.map((entry) => entry.id),
     ["own-new", "own-old"]
@@ -76,22 +96,22 @@ test("own history is sorted from the newest fight", () => {
 });
 
 test("merge adds only fights newer than the profile history and never repeats the same fight", () => {
-  const own = buildHistoryFromOwnFights([fight({ id: "new" }), fight({ id: "old", event: dwcs })], "self");
+  const own = buildHistoryFromOwnFights([fight({ id: "new" }), fight({ id: "old", event: dwcs })], "self", now);
   const ids = (entries: Array<{ id: string }>) => entries.map((entry) => entry.id);
 
   // Профиль без истории: показываем всё, что знаем сами.
-  assert.deepEqual(ids(mergeOwnFightsIntoHistory<{ id: string; date: Date }>([], own)), ["own-new", "own-old"]);
+  assert.deepEqual(ids(mergeOwnFightsIntoHistory<{ id: string; date: Date }>([], own, now)), ["own-new", "own-old"]);
 
   // Профиль обновлялся до турнира: добавляется только свежий бой.
   const beforeEvent = [{ id: "espn-dwcs", date: new Date("2026-09-15T00:00:00Z") }];
-  assert.deepEqual(ids(mergeOwnFightsIntoHistory(beforeEvent, own)), ["own-new", "espn-dwcs"]);
+  assert.deepEqual(ids(mergeOwnFightsIntoHistory(beforeEvent, own, now)), ["own-new", "espn-dwcs"]);
 
   // Профиль уже знает этот бой (дата сдвинута на сутки из-за часового пояса): повтора нет.
   const afterEvent = [
     { id: "espn-petersen", date: new Date("2026-11-07T00:00:00Z") },
     { id: "espn-dwcs", date: new Date("2026-09-15T00:00:00Z") }
   ];
-  assert.deepEqual(ids(mergeOwnFightsIntoHistory(afterEvent, own)), ["espn-petersen", "espn-dwcs"]);
+  assert.deepEqual(ids(mergeOwnFightsIntoHistory(afterEvent, own, now)), ["espn-petersen", "espn-dwcs"]);
 });
 
 test("roster sync reports an empty name twin of a fighter that holds the ESPN id", () => {

@@ -84,3 +84,21 @@ test("next fight uses canonical pair order and skips unresolved opponents", asyn
     assert.doesNotMatch(render(slug), /\/fighters\/|\/compare\//);
   }
 });
+
+test("an unresolved opponent or stale TBA prediction never promotes an empty breakdown", async () => {
+  const { FighterNextFight } = await load();
+  const render = (slug: string, name: string) => renderToStaticMarkup(React.createElement(FighterNextFight, {
+    locale: "ru", fighterSlug: "hero", opponent: { name, slug, record: "0-0-0" },
+    dateLabel: "13 декабря", event: { name: "UFC 335", slug: "ufc-335" },
+    predictionPath: "/predictions/ufc-335/hero-vs-tba"
+  }));
+  for (const [slug, name] of [["opponent-tba", "TBA"], ["unknown", "Opponent TBD"], ["hero", "Сам боец"]] as const) {
+    const html = render(slug, name);
+    assert.match(html, /Соперник уточняется/);
+    assert.doesNotMatch(html, /TBA|TBD|0-0-0|\/fighters\/|\/compare\/|\/predictions\//);
+    assert.match(html, /class="action-link"[^>]*href="\/ru\/events\/ufc-335"|href="\/ru\/events\/ufc-335"[^>]*class="action-link"/);
+  }
+  const known = render("real-opponent", "Соперник");
+  assert.match(known, /\/compare\/hero-vs-real-opponent/);
+  assert.doesNotMatch(known, /\/predictions\//);
+});

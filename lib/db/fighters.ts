@@ -7,7 +7,7 @@ import { fighterNameKey, getFighterNameIndex } from "@/lib/fighter-name-index";
 import { resolveFighterHistoryLinks } from "@/lib/fighter-history-links";
 import { buildHistoryFromOwnFights, mergeOwnFightsIntoHistory } from "@/lib/fighter-own-history";
 import { prisma } from "@/lib/prisma";
-import { buildPublicArticleImageWhere, hasRenderablePublicArticleImage } from "./articles";
+import { articleFighterWhere, buildPublicArticleImageWhere, hasRenderablePublicArticleImage } from "./articles";
 
 export type FightersPageFilters = {
   query?: string;
@@ -346,7 +346,7 @@ export const getRussianFightersHubData = cache(async function getRussianFighters
   });
 });
 
-export async function getUfcOfficialRankingLinks() {
+export const getUfcOfficialRankingLinks = cache(async function getUfcOfficialRankingLinks() {
   const fighters = await prisma.fighter.findMany({
     select: {
       slug: true,
@@ -390,7 +390,7 @@ export async function getUfcOfficialRankingLinks() {
   }
 
   return { bySlug, byName };
-}
+});
 
 export async function getPromotionRankingLinks(promotionSlug: string) {
   const fighters = await prisma.fighter.findMany({
@@ -573,10 +573,9 @@ export const getFighterPageData = cache(async function getFighterPageData(slug: 
       where: {
         status: "published",
         ...buildPublicArticleImageWhere(),
-        fighterMap: {
-          some: { fighterId: fighter.id }
-        }
+        ...(await articleFighterWhere(fighter))
       },
+      select: { id: true, slug: true, title: true, category: true, coverImageUrl: true, publishedAt: true, excerpt: true },
       orderBy: { publishedAt: "desc" },
       take: 40
     })

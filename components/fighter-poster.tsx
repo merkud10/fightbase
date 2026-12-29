@@ -1,5 +1,5 @@
 import Image from "next/image";
-import Link from "next/link";
+import { MetrikaInternalLink } from "@/components/metrika-goal-link";
 import { CountryFlag } from "@/components/bout-faces";
 import type { getFighterPageData } from "@/lib/db";
 import { formatWeightClass, getDisplayName, getFighterInitials, isUsablePhoto } from "@/lib/display";
@@ -25,25 +25,28 @@ export function FighterPoster({ fighter, profileRecentFights, locale, ranking, c
   const rank = ranking?.champion ? (ru ? "Чемпион UFC" : "UFC champion")
     : ranking ? `#${ranking.rank} UFC` : fighter.promotion.shortName;
   const recent = profileRecentFights.slice(0, 5);
+  const record = fighter.record.trim();
+  const hasRecord = record && (recent.length > 0 || !/^0-0(?:-0)?$/.test(record));
+  const photo = isUsablePhoto(fighter.photoUrl);
   return (
-    <header className="athlete-poster">
+    <header className={photo ? "athlete-poster" : "athlete-poster athlete-no-photo"}>
       <div className="athlete-identity">
         <div className="athlete-division">
           {rank && <strong>{rank}</strong>}
-          {division ? <Link href={localizePath(`/rankings/${division.slug}`, locale)}>{divisionName} ↗</Link> : divisionName}
+          {division ? <MetrikaInternalLink goal="fighter_division_click" href={localizePath(`/rankings/${division.slug}`, locale)}>{divisionName} ↗</MetrikaInternalLink> : divisionName}
         </div>
         <h1 className={longest >= 12 ? "long-name" : undefined}>{name}</h1>
         {fighter.nickname && <p className="athlete-nickname">«{fighter.nickname}»</p>}
         {country && <p className="athlete-country"><CountryFlag country={fighter.country} />{country}</p>}
       </div>
       <div className="athlete-photo" aria-hidden="true">
-        {isUsablePhoto(fighter.photoUrl) ? (
+        {photo ? (
           <Image src={getDisplayImageUrl(fighter.photoUrl)} alt="" fill priority sizes="(max-width: 640px) 55vw, 460px" />
         ) : getFighterInitials(name)}
       </div>
-      {(fighter.record || recent.length > 0) && (
+      {(hasRecord || recent.length > 0) && (
         <div className="athlete-strip">
-          {fighter.record && <div><span>{ru ? "Рекорд" : "Record"}</span><b>{fighter.record}</b></div>}
+          {hasRecord && <div><span>{ru ? "Рекорд" : "Record"}</span><b>{record}</b></div>}
           {recent.length > 0 && (
             <div>
               <span>{ru ? "Последние бои" : "Latest fights"}</span>

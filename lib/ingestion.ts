@@ -7,6 +7,8 @@ import { generateTelegramDigestForArticle, localizeIngestionInput } from "@/lib/
 import { slugify } from "@/lib/admin";
 import { buildRussianMeaningBlock, cleanNewsText, cleanNewsTitle } from "@/lib/article-quality";
 import { persistImageLocally } from "@/lib/local-image-storage";
+import { mentionsFighterFullName } from "@/lib/fighter-mentions";
+import { verifiedFighterName } from "@/lib/fighter-name-variants";
 import { dropPrefixShadowedFighters, textMentionsRussianName } from "@/lib/fighter-text-match";
 import { logger } from "@/lib/logger";
 import {
@@ -606,6 +608,11 @@ async function inferRelations(input: IngestDraftInput) {
     findBestMatch(events, (item) => buildAliases([item.slug, item.name]), text, 0.72);
 
   const matchFighterInText = (fighter: (typeof fighters)[number]) => {
+    // У короткого имени «Иван» нет основы для обычного поиска, и одного
+    // совпадения фамилии достаточно. Для проверенных вариантов требуем обе части.
+    if (verifiedFighterName(fighter.slug)) {
+      return mentionsFighterFullName(fighter, input.headline) || mentionsFighterFullName(fighter, input.body);
+    }
     const aliases = buildAliases([fighter.slug, fighter.name, fighter.nameRu, fighter.nickname]);
 
     if (aliases.some((alias) => alias && text.includes(alias) && alias.split(" ").length >= 2)) {
@@ -622,7 +629,8 @@ async function inferRelations(input: IngestDraftInput) {
   const confirmedProvidedSlugs = new Set(
     fighters
       .filter(
-        (fighter) => normalizedProvidedFighterSlugs.includes(fighter.slug) && hasFighterTextEvidence(fighter, text)
+        (fighter) => normalizedProvidedFighterSlugs.includes(fighter.slug) &&
+          (verifiedFighterName(fighter.slug) ? matchFighterInText(fighter) : hasFighterTextEvidence(fighter, text))
       )
       .map((fighter) => fighter.slug)
   );

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { cache } from "react";
 
+import { verifiedArticleFighterSlugs, verifiedFighterName } from "@/lib/fighter-name-variants";
 import { resolveAppRoot } from "@/lib/paths";
 import { prisma } from "@/lib/prisma";
 import { recordSystemEvent } from "@/lib/system-events";
@@ -214,8 +215,40 @@ export const getArticlePageData = cache(async function getArticlePageData(
     return null;
   }
 
+  // Для старых публикаций достраиваем пропущенные связи только при чтении.
+  const missing = verifiedArticleFighterSlugs(article).filter(
+    (slug) => !article.fighterMap.some(({ fighter }) => fighter.slug === slug)
+  );
+  if (missing.length) {
+    const fighters = await prisma.fighter.findMany({ where: { slug: { in: missing } } });
+    for (const fighter of fighters) {
+      article.fighterMap.push({ articleId: article.id, fighterId: fighter.id, fighter });
+    }
+  }
   return article;
 });
+
+export async function articleFighterWhere(fighter: { id: string; slug: string }): Promise<Prisma.ArticleWhereInput> {
+  const linked = { fighterMap: { some: { fighterId: fighter.id } } };
+  const variant = verifiedFighterName(fighter.slug);
+  if (!variant) return linked;
+
+  // SQLite и PostgreSQL по-разному обрабатывают регистр кириллицы. Сначала
+  // выбираем кандидатов, затем сверяем полное имя с учётом склонения и границ.
+  const needles = variant.surnameStems.flatMap((stem) => [stem, stem.toLowerCase(), stem.toUpperCase()]);
+  const candidates = await prisma.article.findMany({
+    where: {
+      status: "published",
+      ...buildPublicArticleImageWhere(),
+      OR: needles.flatMap((contains) => [{ title: { contains } }, { excerpt: { contains } }])
+    },
+    select: { id: true, title: true, excerpt: true }
+  });
+  const ids = candidates
+    .filter((article) => verifiedArticleFighterSlugs(article).includes(fighter.slug))
+    .map((article) => article.id);
+  return ids.length ? { OR: [linked, { id: { in: ids } }] } : linked;
+}
 
 const relatedArticleSelect = {
   id: true,

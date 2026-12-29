@@ -3,6 +3,8 @@
 // сегменты текст/ссылка. Каждый боец линкуется один раз на статью — состояние
 // передаётся через alreadyLinked.
 
+import { verifiedFighterName } from "./fighter-name-variants";
+
 export type MentionFighter = {
   slug: string;
   name: string;
@@ -40,6 +42,18 @@ function buildNamePattern(fullName: string) {
   return new RegExp(`(?<![\\p{L}\\p{N}])${body}(?![\\p{L}\\p{N}])`, "iu");
 }
 
+export function firstFullNameMatch(fighter: MentionFighter, text: string) {
+  const russian = verifiedFighterName(fighter.slug)?.fullName ?? buildNamePattern(fighter.nameRu ?? "");
+  const ru = russian?.exec(text);
+  const en = buildNamePattern(fighter.name)?.exec(text);
+  if (!ru || (en && en.index < ru.index)) return en;
+  return ru;
+}
+
+export function mentionsFighterFullName(fighter: MentionFighter, text: string): boolean {
+  return Boolean(firstFullNameMatch(fighter, text));
+}
+
 export function segmentFighterMentions(
   text: string,
   fighters: MentionFighter[],
@@ -52,12 +66,7 @@ export function segmentFighterMentions(
     if (alreadyLinked.has(fighter.slug)) {
       continue;
     }
-    const displayName = fighter.nameRu?.trim() || fighter.name.trim();
-    const pattern = buildNamePattern(displayName);
-    if (!pattern) {
-      continue;
-    }
-    const match = pattern.exec(text);
+    const match = firstFullNameMatch(fighter, text);
     if (match && match[0]) {
       candidates.push({ slug: fighter.slug, index: match.index, length: match[0].length });
     }

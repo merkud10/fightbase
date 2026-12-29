@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { buildCampaignUrl } from "../lib/campaign-url";
 import { METRIKA_ID, resolveMetrikaId } from "../lib/metrika-config";
-import { reachMetrikaGoal } from "../lib/metrika";
+import { confirmDepthNavigation, reachMetrikaGoal, trackDepthLink, trackMetrikaPageHit } from "../lib/metrika";
 
 test("counter configuration accepts an override and rejects invalid script input", () => {
   assert.equal(resolveMetrikaId(undefined), 108511042);
@@ -23,6 +23,59 @@ test("goals tolerate SSR and blocked analytics and use the configured counter", 
     Object.defineProperty(globalThis, "window", { value: { ym: (...args: unknown[]) => calls.push(args) }, configurable: true });
     reachMetrikaGoal("prediction_telegram_click");
     assert.deepEqual(calls, METRIKA_ID ? [[METRIKA_ID, "reachGoal", "prediction_telegram_click"]] : []);
+  } finally {
+    if (old) Object.defineProperty(globalThis, "window", old);
+    else Reflect.deleteProperty(globalThis, "window");
+  }
+});
+
+test("profile and followup parameters count distinct matching navigations only once and never send URLs", () => {
+  const old = Object.getOwnPropertyDescriptor(globalThis, "window");
+  const calls: unknown[][] = [];
+  const browser = { location: new URL("https://fightbase.ru/ru/fighters/one"), ym: (...args: unknown[]) => calls.push(args) };
+  Object.defineProperty(globalThis, "window", { value: browser, configurable: true });
+  try {
+    trackDepthLink("fighter_story_click", "#stats");
+    trackDepthLink("fighter_story_click", "?tab=1");
+    trackDepthLink("fighter_story_click", "https://example.org/ru/test");
+    confirmDepthNavigation();
+    assert.deepEqual(calls, []);
+    trackDepthLink("fighter_story_click", "/ru/news/test?from=profile");
+    browser.location.pathname = "/ru/news/test";
+    confirmDepthNavigation();
+    confirmDepthNavigation();
+    trackDepthLink("article_followup_fighter_click", "/ru/fighters/two");
+    browser.location.pathname = "/ru/events";
+    confirmDepthNavigation();
+    browser.location.pathname = "/ru/fighters/two";
+    confirmDepthNavigation();
+    assert.deepEqual(calls, METRIKA_ID ? [
+      [METRIKA_ID, "params", { depth_click: { fighter_story_click: 1 } }],
+      [METRIKA_ID, "params", { depth_open: { fighter_story_click: 1 } }],
+      [METRIKA_ID, "params", { depth_click: { article_followup_fighter_click: 1 } }]
+    ] : []);
+  } finally {
+    if (old) Object.defineProperty(globalThis, "window", old);
+    else Reflect.deleteProperty(globalThis, "window");
+  }
+});
+
+test("broken or replaced analytics cannot interrupt a link or the route change", () => {
+  const old = Object.getOwnPropertyDescriptor(globalThis, "window");
+  const browser = { location: new URL("https://fightbase.ru/ru/fighters/one"), ym: {} };
+  Object.defineProperty(globalThis, "window", { value: browser, configurable: true });
+  try {
+    for (const blocked of [{}, () => { throw new Error("blocked"); }]) {
+      browser.ym = blocked;
+      assert.doesNotThrow(() => reachMetrikaGoal("fighter_story_click"));
+      assert.doesNotThrow(() => trackDepthLink("fighter_story_click", "/ru/news/link"));
+      browser.ym = () => {};
+      trackDepthLink("fighter_story_click", "/ru/news/link");
+      browser.location.pathname = "/ru/news/link";
+      browser.ym = blocked;
+      assert.doesNotThrow(trackMetrikaPageHit);
+      browser.location.pathname = "/ru/fighters/one";
+    }
   } finally {
     if (old) Object.defineProperty(globalThis, "window", old);
     else Reflect.deleteProperty(globalThis, "window");

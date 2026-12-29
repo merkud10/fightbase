@@ -1,5 +1,6 @@
 import type { ArticleCategory } from "@prisma/client";
 import type { Metadata } from "next";
+import { Fragment } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { buildPairSlug } from "@/lib/compare-pairs";
@@ -7,6 +8,8 @@ import { isPlaceholderFightSlug } from "@/lib/sitemap-entries";
 import { notFound, permanentRedirect } from "next/navigation";
 
 import { AdSlot } from "@/components/ad-slot";
+import { ArticleFollowup } from "@/components/article-followup";
+import "./article-followup.css";
 import { Breadcrumbs } from "@/components/breadcrumbs";
 import { JsonLd } from "@/components/json-ld";
 import { prepareArticleIntro } from "@/lib/article-intro";
@@ -14,6 +17,7 @@ import { getArticleRouteBase, resolveMovedArticlePath } from "@/lib/article-rout
 import { ArticleCard } from "@/components/cards";
 import { selectArticleFights } from "@/lib/article-fights";
 import { getArticlePageData, getPredictionFightsForFighters, getRelatedArticles, getScheduleHubData } from "@/lib/db";
+import { getArticleFollowup } from "@/lib/db/article-followup";
 import { segmentFighterMentions } from "@/lib/fighter-mentions";
 import { formatArticleTagLabel } from "@/lib/display";
 import { isPickPending, pickPendingText } from "@/lib/event-picks";
@@ -172,8 +176,9 @@ export async function ArticleDetailPage({
   }
 
   const intro = prepareArticleIntro(article.excerpt, article.sections);
+  const bodySections = intro.sections.filter((section) => section.body.trim());
   const articleFighterIds = article.fighterMap.map(({ fighter }) => fighter.id);
-  const [relatedArticles, fightCandidates, schedule] = await Promise.all([
+  const [relatedArticles, fightCandidates, schedule, followup] = await Promise.all([
     getRelatedArticles({
       articleId: article.id,
       category,
@@ -181,8 +186,10 @@ export async function ArticleDetailPage({
       fighterIds: articleFighterIds
     }),
     getPredictionFightsForFighters(articleFighterIds),
-    getScheduleHubData()
+    getScheduleHubData(),
+    getArticleFollowup(article)
   ]);
+  const followupBlock = followup ? <ArticleFollowup followup={followup} locale={locale} /> : null;
   // Следующий шаг для читателя новости. По Метрике (15.10–11.11.2026) из новостей
   // почти не уходят дальше по сайту: глубина 1,1 страницы, а у материала без
   // привязанных бойцов и турнира в боковой колонке не было ни одной полезной ссылки.
@@ -299,6 +306,7 @@ export async function ArticleDetailPage({
           <AdSlot placement="articleInline" locale={locale} />
 
           <div className="article-body">
+            {!bodySections.length && intro.lead ? followupBlock : null}
             {(() => {
               const mentionFighters = article.fighterMap.map(({ fighter }) => ({
                 slug: fighter.slug,
@@ -307,29 +315,32 @@ export async function ArticleDetailPage({
               }));
               const linkedFighters = new Set<string>();
 
-              return intro.sections.filter((section) => section.body.trim()).map((section) => (
+              return bodySections.map((section, sectionIndex) => (
                 <div key={section.id} className="article-section">
                   {section.heading && section.heading !== "AI draft" ? <h2>{section.heading}</h2> : null}
-                  {splitIntoParagraphs(section.body).map((paragraph, index) =>
-                    isStandaloneQuote(paragraph) ? (
-                      <blockquote key={`${section.id}-${index}`}>{paragraph.replace(/^«|»[.!?]?$/g, "")}</blockquote>
-                    ) : (
-                      <p key={`${section.id}-${index}`}>
-                        {segmentFighterMentions(paragraph, mentionFighters, linkedFighters).map((segment, segmentIndex) =>
-                          segment.type === "fighter" ? (
-                            <Link
-                              key={`${section.id}-${index}-${segmentIndex}`}
-                              href={localizePath(`/fighters/${segment.slug}`, locale)}
-                            >
-                              {segment.value}
-                            </Link>
-                          ) : (
-                            segment.value
-                          )
-                        )}
-                      </p>
-                    )
-                  )}
+                  {splitIntoParagraphs(section.body).map((paragraph, index) => (
+                    <Fragment key={`${section.id}-${index}`}>
+                      {isStandaloneQuote(paragraph) ? (
+                        <blockquote>{paragraph.replace(/^«|»[.!?]?$/g, "")}</blockquote>
+                      ) : (
+                        <p>
+                          {segmentFighterMentions(paragraph, mentionFighters, linkedFighters).map((segment, segmentIndex) =>
+                            segment.type === "fighter" ? (
+                              <Link
+                                key={`${section.id}-${index}-${segmentIndex}`}
+                                href={localizePath(`/fighters/${segment.slug}`, locale)}
+                              >
+                                {segment.value}
+                              </Link>
+                            ) : (
+                              segment.value
+                            )
+                          )}
+                        </p>
+                      )}
+                      {sectionIndex === 0 && index === 0 ? followupBlock : null}
+                    </Fragment>
+                  ))}
                 </div>
               ));
             })()}

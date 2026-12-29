@@ -43,20 +43,22 @@ export type OwnHistoryEntry = {
 };
 
 function resultLabel(fight: OwnFight, fighterId: string) {
-  if (fight.resultType === "draw") return "Ничья";
-  if (fight.resultType === "no_contest") return "Несостоявшийся бой";
-  if (!fight.winnerFighterId) return null;
-  return fight.winnerFighterId === fighterId ? "Победа" : "Поражение";
+  const { fighterAId, fighterBId, resultType, winnerFighterId } = fight;
+  if (!fighterAId || !fighterBId || fighterAId === fighterBId) return null;
+  if (resultType === "draw" && winnerFighterId === null) return "Ничья";
+  if (resultType === "no_contest" && winnerFighterId === null) return "Несостоявшийся бой";
+  if (resultType !== "win" || (winnerFighterId !== fighterAId && winnerFighterId !== fighterBId)) return null;
+  return winnerFighterId === fighterId ? "Победа" : "Поражение";
 }
 
 // Завершённые бои с известным исходом, от свежих к старым.
-export function buildHistoryFromOwnFights(fights: readonly OwnFight[], fighterId: string): OwnHistoryEntry[] {
+export function buildHistoryFromOwnFights(fights: readonly OwnFight[], fighterId: string, now = new Date()): OwnHistoryEntry[] {
   const entries: OwnHistoryEntry[] = [];
 
   for (const fight of fights) {
-    if (fight.status !== "completed" || !Number.isFinite(fight.event.date.getTime())) continue;
+    if (fight.status !== "completed" || !(fight.event.date <= now)) continue;
     const opponent = fight.fighterAId === fighterId ? fight.fighterB : fight.fighterBId === fighterId ? fight.fighterA : null;
-    if (!opponent?.name.trim() || isPlaceholderFightSlug(opponent.slug)) continue;
+    if (!opponent?.name.trim() || /\b(?:tba|tbd)\b/i.test(opponent.name) || isPlaceholderFightSlug(opponent.slug)) continue;
     const result = resultLabel(fight, fighterId);
     if (!result) continue;
 
@@ -67,7 +69,7 @@ export function buildHistoryFromOwnFights(fights: readonly OwnFight[], fighterId
       opponentSlug: opponent.slug,
       eventName: fight.event.name,
       eventSlug: fight.event.slug || null,
-      predictionSlug: fight.predictionSnapshot && fight.slug ? fight.slug : null,
+      predictionSlug: fight.predictionSnapshot && fight.slug && !isPlaceholderFightSlug(fight.slug) ? fight.slug : null,
       date: fight.event.date,
       result,
       method: fight.method,
@@ -89,11 +91,14 @@ const SAME_FIGHT_WINDOW_MS = 3 * 86_400_000;
 // версии одной истории, и склейка плодила бы повторы.
 export function mergeOwnFightsIntoHistory<T extends { date: Date }>(
   profileHistory: readonly T[],
-  ownHistory: readonly OwnHistoryEntry[]
+  ownHistory: readonly OwnHistoryEntry[],
+  now = new Date()
 ): Array<T | OwnHistoryEntry> {
-  if (profileHistory.length === 0) return [...ownHistory];
+  // Ошибка даты при импорте профиля не должна вытеснять реальные результаты.
+  const past = profileHistory.filter(entry => entry.date <= now);
+  if (past.length === 0) return [...ownHistory];
 
-  const newest = Math.max(...profileHistory.map((entry) => entry.date.getTime()));
+  const newest = Math.max(...past.map((entry) => entry.date.getTime()));
   const fresh = ownHistory.filter((entry) => entry.date.getTime() - newest > SAME_FIGHT_WINDOW_MS);
-  return [...fresh, ...profileHistory];
+  return [...fresh, ...past];
 }
