@@ -5,7 +5,7 @@ import { hasFighterSlug } from "@/lib/fighter-history-links";
 import { fightOutcome } from "@/lib/fighter-profile";
 import type { FighterRanking } from "@/lib/fighter-seo";
 import { findRankingDivision } from "@/lib/ranking-divisions";
-import { isPlaceholderFightSlug } from "@/lib/sitemap-entries";
+import { isPlaceholderFightSlug, looksLikeLowQualitySlug } from "@/lib/sitemap-entries";
 import type { UfcOfficialRankingGroup } from "@/lib/ufc-rankings";
 
 export type FighterPeersInput = {
@@ -64,8 +64,13 @@ export function planFighterPeers(input: FighterPeersInput, source: PeerSource) {
   function offer(slug: string | null | undefined, reason: Reason) {
     if (!usable(fighter.slug) || !usable(slug) || slug === fighter.slug || comparisons.some(item => item.slug === slug)) return;
     const pairSlug = buildPairSlug(fighter.slug, slug);
-    // Новая запись о бое может появиться раньше обновления часового кэша пар.
-    if (reason !== "next" && reason !== "last" && !curated.has(pairSlug)) return;
+    // В списке пар имена сопоставляются по тексту («Гейджи» и «Гэтжи»
+    // расходятся). Для двух участников одного рейтинга достаточно проверенных
+    // адресов профилей. Для бойца вне рейтинга сохраняем отбор известных пар.
+    const sameRanking = (reason === "champion" || reason === "ranked") &&
+      ranks.has(fighter.slug) && ranks.has(slug) &&
+      !looksLikeLowQualitySlug(fighter.slug) && !looksLikeLowQualitySlug(slug);
+    if (reason !== "next" && reason !== "last" && !sameRanking && !curated.has(pairSlug)) return;
     comparisons.push({ slug, pairSlug, reason, rank: ranks.get(slug) ?? null });
   }
 

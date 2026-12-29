@@ -73,6 +73,28 @@ test("upcoming and latest opponents take priority over curated contenders, dedup
   assert.deepEqual(buildFighterPeers(rematch, roster).comparisons.map(item => item.slug), ["light-5", "light-0", "light-6"]);
 });
 
+test("ranking slugs keep the champion and contenders available when their Russian spellings differ", () => {
+  const champion = { ...profile("justin-gaethje"), nameRu: "Джастин Гэтжи" };
+  const first = profile("ilia-topuria");
+  const second = profile("arman-tsarukyan");
+  const contenders = [first, second, profile("diego-lopes")];
+  const fighters = [champion, ...contenders];
+  const lightweight = group("Легкий вес");
+  lightweight.champion = { name: "Джастин Гейджи", officialSlug: champion.slug, imageUrl: null };
+  lightweight.rows = contenders.map((item, index) => ({
+    rank: index + 1, name: item.name, officialSlug: item.slug, badge: null
+  }));
+  const snapshot = { groups: [lightweight], resolveSlug: (slug: string) => slug, pairs: [] };
+  const plan = planFighterPeers({
+    fighter: champion, ranking: { division: "Легкий вес", rank: 0, champion: true },
+    profileRecentFights: [{ opponentSlug: first.slug, result: "Победа" }]
+  }, snapshot);
+  assert.deepEqual(buildFighterPeers(plan, fighters).comparisons.map(item => item.slug), contenders.map(item => item.slug));
+  const contender = planFighterPeers({ ...input, fighter: second, ranking: { division: "Легкий вес", rank: 2, champion: false } }, snapshot);
+  assert.equal(buildFighterPeers(contender, fighters).comparisons[0]?.pairSlug, "arman-tsarukyan-vs-justin-gaethje");
+  assert.equal(buildFighterPeers(contender, contenders).comparisons.some(item => item.reason === "champion"), false);
+});
+
 test("women's division is resolved by the official snapshot, with no cross-gender fallback", () => {
   const plan = planFighterPeers({
     ...input, fighter: profile("female-1", "Flyweight"), ranking: { division: "Women's Flyweight", rank: 1, champion: false },
