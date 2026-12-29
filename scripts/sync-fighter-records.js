@@ -104,14 +104,18 @@ async function main(db, args) {
   const mode = modes[0]?.slice(2) || "audit";
   const now = new Date();
   const records = await loadRecords(db, now);
-  const stats = { updated: 0, mode, total: records.length, belowHistory: 0, unlinked: 0, checked: 0, planned: 0, failed: 0, skipped: 0, review: 0 };
+  const stats = {
+    updated: 0, mode, total: records.length, belowHistory: 0, missingWithHistory: 0,
+    unlinked: 0, checked: 0, planned: 0, failed: 0, skipped: 0, review: 0
+  };
   const queue = [];
   for (const entry of records) {
     const { fighter, evidence } = entry;
     if (!recordSourceId(fighter)) stats.unlinked++;
     if (belowMinimum(fighter.record, evidence.history)) {
-      stats.belowHistory++;
-      if (mode === "audit") console.log("[history]", fighter.slug, fighter.record, evidence.history);
+      const field = hasRecord(fighter.record) ? "belowHistory" : "missingWithHistory";
+      stats[field]++;
+      if (mode === "audit") console.log(field, fighter.slug, fighter.record, evidence.history);
     }
     if (dueForCheck(fighter, evidence, mode, now)) queue.push(entry);
   }

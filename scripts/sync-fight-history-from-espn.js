@@ -378,7 +378,8 @@ async function main() {
   // Сначала закрепляем ID. Если за время сбора данных профиль уже привязал
   // другой синк, не перезаписываем его ID и не вносим сомнительную историю.
   for (const [fighterId, espnId] of espnIdBackfill) {
-    await prisma.fighter.update({ where: { id: fighterId, espnId: null }, data: { espnId } });
+    // Уникальное поле espnId в корне WhereUniqueInput не принимает null.
+    await prisma.fighter.update({ where: { id: fighterId, AND: { espnId: null } }, data: { espnId } });
   }
 
   for (const fix of resultFixes) {

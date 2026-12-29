@@ -50,6 +50,7 @@ function isScoped(text, start, end) {
   const before = text.slice(0, start).split(/[.!?;\n]/).pop();
   const after = text.slice(end).split(/[.!?;\n]/, 1)[0];
   const context = before + " " + after;
+  if (/в (?:его |её |ее )?(?:карточке|профиле) (?:ufc|юфс) (?:указан|привед[её]н|значится)(?: (?:его|её|ее))?\s*$/iu.test(before)) return true;
   if (/(?:^|\s)(?:в|за|на|для|in|for|with|under)\s+(?:the\s+)?(?:ufc|юфс|pfl|bellator|one\b|aca\b|ksw\b|lfa\b|организаци|промоушен|лиг[еи]|октагон|бокс|кикбокс|любител|promotion\b|organization\b|boxing\b|kickboxing\b)/iu.test(context)) return true;
   if (/(?:\b(?:ufc|pfl|bellator|one|aca|ksw|lfa|boxing|amateur|kickboxing)\b|любительск\p{L}*|бокс[её]рск\p{L}*)\s*$/iu.test(before)) return true;
   if (/(?:соперник|оппонент|в начале карьеры|на старте карьеры|по состоянию на|\bopponent\b|\bearly in\b|\bat the start\b)/iu.test(before)) return true;
