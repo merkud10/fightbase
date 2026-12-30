@@ -2,6 +2,7 @@
 
 const { execFileSync } = require("node:child_process");
 const https = require("https");
+const { normalizeFighterName } = require("./fighter-name-matching");
 const ufcNameDictionary = require("../lib/ufc-name-dictionary.json");
 
 const countryMap = {
@@ -1108,18 +1109,12 @@ function buildGenericBioEn({
 
 function parseTextDate(value) {
   const clean = stripTags(value).replace(/,/g, "").trim();
-  const match = clean.match(/([A-Za-z]{3})\s+(\d{1,2})\s+(\d{4})/);
-  if (!match) {
-    const parsed = new Date(clean);
-    return Number.isNaN(parsed.getTime()) ? null : parsed;
-  }
-
+  const match = clean.match(/^([A-Za-z]{3,9})\.?\s+(\d{1,2})\s+(\d{4})$/);
+  if (!match) return null;
   const month = monthMap[match[1].slice(0, 3).toLowerCase()];
-  if (month == null) {
-    return null;
-  }
-
-  return new Date(Date.UTC(Number(match[3]), month, Number(match[2]), 12, 0, 0));
+  if (month == null) return null;
+  const date = new Date(Date.UTC(Number(match[3]), month, Number(match[2]), 12));
+  return date.getUTCMonth() === month ? date : null;
 }
 
 function parseUnixDate(timestamp) {
@@ -1131,32 +1126,80 @@ function parseUnixDate(timestamp) {
   return new Date(numeric * 1000);
 }
 
+function sameRecentFight(left, right) {
+  // На ранних турнирах UFC у бойца за один вечер бывало несколько боёв.
+  // Заголовок карточки часто содержит только фамилию, а Q&A — полное имя.
+  const a = normalizeFighterName(left.opponentName);
+  const b = normalizeFighterName(right.opponentName);
+  if (!a || !b || !(a === b || a.endsWith(" " + b) || b.endsWith(" " + a))) return false;
+  const days = Math.abs(Math.floor(left.date.getTime() / 86400000) - Math.floor(right.date.getTime() / 86400000));
+  if (days <= 2) return true;
+  // У Топурии в Q&A стоит 30 октября, а на карточке UFC 308 — 26 октября.
+  const numberedEvent = /^UFC[ -]+(\d+)\b/i;
+  const number = left.eventName?.match(numberedEvent)?.[1];
+  return days <= 7 && Boolean(number) && number === right.eventName?.match(numberedEvent)?.[1];
+}
+
+function recentFightData(fighterId, fight) {
+  return {
+    fighterId,
+    opponentName: fight.opponentName,
+    opponentNameRu: fight.opponentNameRu || transliterateName(fight.opponentName),
+    eventName: fight.eventName,
+    result: fight.result,
+    method: fight.method || null,
+    date: fight.date,
+    round: fight.round || null,
+    time: fight.time || null,
+    weightClass: fight.weightClass || null,
+    notes: fight.notes || null
+  };
+}
+
+// UFC и Wikipedia отдают только часть истории. Сохраняем старые строки,
+// дополняем пропуски, а пересмотр уже известного исхода оставляем сверке.
 async function saveRecentFights(prisma, fighterId, fights) {
-  await prisma.fighterRecentFight.deleteMany({
-    where: { fighterId }
-  });
-
-  for (const fight of fights) {
-    if (!fight.date) {
-      continue;
-    }
-
-    await prisma.fighterRecentFight.create({
-      data: {
-        fighterId,
-        opponentName: fight.opponentName,
-        opponentNameRu: fight.opponentNameRu || transliterateName(fight.opponentName),
-        eventName: fight.eventName,
-        result: fight.result,
-        method: fight.method || null,
-        date: fight.date,
-        round: fight.round || null,
-        time: fight.time || null,
-        weightClass: fight.weightClass || null,
-        notes: fight.notes || null
+  const valid = fights.filter((fight) =>
+    fight.date instanceof Date && fight.date <= new Date() && fight.opponentName?.trim() && fight.eventName?.trim() &&
+    ["Победа", "Поражение", "Ничья", "Несостоявшийся бой"].includes(fight.result)
+  );
+  if (!valid.length) return;
+  await prisma.$transaction(async (tx) => {
+    const history = tx.fighterRecentFight;
+    const rows = await history.findMany({ where: { fighterId } });
+    for (const fight of valid) {
+      const matches = rows.filter((row) => sameRecentFight(row, fight));
+      if (!matches.length) {
+        rows.push(await history.create({ data: recentFightData(fighterId, fight) }));
+        continue;
       }
+      if (matches.length > 1) continue;
+      const row = matches[0];
+      const data = {};
+      if (!row.result || row.result === "Результат уточняется") data.result = fight.result;
+      else if (row.result !== fight.result) continue;
+      for (const field of ["method", "round", "time", "weightClass", "notes"]) {
+        if (!row[field] && fight[field]) data[field] = fight[field];
+      }
+      if (Object.keys(data).length) {
+        await history.update({ where: { id: row.id, result: row.result }, data });
+        Object.assign(row, data);
+      }
+    }
+  }, { isolationLevel: "Serializable" });
+}
+
+// Только для явной очистки полной истории. Не удаляем строки, добавленные
+// параллельно, и откатываем операцию при изменении исходных данных.
+async function replaceRecentFights(prisma, fighterId, previous, fights) {
+  if (!previous.length) return;
+  await prisma.$transaction(async (tx) => {
+    const deleted = await tx.fighterRecentFight.deleteMany({
+      where: { fighterId, OR: previous.map(({ id, updatedAt }) => ({ id, updatedAt })) }
     });
-  }
+    if (deleted.count !== previous.length) throw new Error("Fight history changed during cleanup");
+    if (fights.length) await tx.fighterRecentFight.createMany({ data: fights.map((fight) => recentFightData(fighterId, fight)) });
+  });
 }
 
 module.exports = {
@@ -1177,6 +1220,8 @@ module.exports = {
   parseTextDate,
   parseUnixDate,
   promotionLabel,
+  replaceRecentFights,
+  sameRecentFight,
   saveRecentFights,
   slugify,
   stripTags,

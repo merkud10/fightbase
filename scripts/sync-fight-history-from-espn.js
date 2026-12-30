@@ -8,9 +8,8 @@
 // именно той структуры не хватало парсеру ufc.com, из-за чего бойцам
 // приписывались чужие победы.
 //
-// Слияние, а не замена: ESPN достовернее по исходу, но метод боя отдаёт лишь
-// в трети случаев, а в наших строках из Q&A-источника метод и заметки есть.
-// Поэтому исход всегда берём у ESPN, а метод сохраняем свой, если он уже есть.
+// Добавляем недостающие бои и раскрываем неопределённые исходы. Расхождения
+// с известным исходом (включая пересмотренные результаты) оставляем на сверку.
 //
 // По умолчанию dry-run, запись только с --apply.
 
@@ -18,11 +17,15 @@ const { PrismaClient } = require("@prisma/client");
 
 const { transliterateName } = require("./fighter-import-utils");
 const { getEspnCompetitorId, isNamedCompetitor } = require("./espn-roster-utils");
+const { classifyWinnerlessResult } = require("./espn-winnerless-result");
 
 const prisma = new PrismaClient();
 
 const SCOREBOARD_URL = "https://site.api.espn.com/apis/site/v2/sports/mma/ufc/scoreboard";
 const DAY_MS = 24 * 60 * 60 * 1000;
+// Старая полночь по Москве попадает на предыдущие сутки UTC, а бой
+// в США часто идёт уже на следующие сутки UTC. Сверяем также соперника.
+const PROFILE_DAY_WINDOW = 2;
 
 function parseArgValue(flag, fallback) {
   const index = process.argv.indexOf(flag);
@@ -47,33 +50,36 @@ function normalizeName(value) {
     .trim();
 }
 
-// Дата и боец уже однозначно определяют бой: за сутки дважды не выступают.
-// Поэтому для подтверждения хватает совпадения фамилии — это покрывает
-// уменьшительные формы («Zach» против «Zachary») и опечатки в имени.
+function nameWords(name) {
+  return normalizeName(name).split(" ").filter((word) => word && !["jr", "sr", "ii", "iii", "iv"].includes(word));
+}
+
+// Для раскрытия результата по сокращённому имени нужна та же фамилия.
+// Одна фамилия допустима только для однозначного соперника в старой строке.
+function matchesName(left, right, allowSurname = false) {
+  const a = nameWords(left);
+  const b = nameWords(right);
+  if (!a.length || !b.length) return false;
+  if (a.join(" ") === b.join(" ")) return true;
+  if (a.at(-1) !== b.at(-1)) return false;
+  if (a.length === 1 || b.length === 1) return allowSurname && a.length === 1 && a[0].length > 2;
+  if (a.every((word) => b.includes(word)) || b.every((word) => a.includes(word))) return true;
+  return Math.min(a[0].length, b[0].length) >= 3 && (a[0].startsWith(b[0]) || b[0].startsWith(a[0]));
+}
+
+// Догадка об опечатке пригодна для отчёта, но сама по себе не разрешает запись.
 function looksLikeSamePerson(left, right) {
-  // «Jr.», «III» и подобное стоит на месте фамилии и подменяет её при сравнении.
-  const dropSuffixes = (words) => {
-    const cleaned = words.filter((word) => !["jr", "sr", "ii", "iii", "iv"].includes(word));
-    return cleaned.length > 0 ? cleaned : words;
-  };
-
-  const leftWords = dropSuffixes(normalizeName(left).split(" ").filter(Boolean));
-  const rightWords = dropSuffixes(normalizeName(right).split(" ").filter(Boolean));
-
-  if (leftWords.length === 0 || rightWords.length === 0) {
-    return false;
-  }
-
-  if (leftWords.every((word) => rightWords.includes(word)) || rightWords.every((word) => leftWords.includes(word))) {
-    return true;
-  }
+  if (matchesName(left, right, true)) return true;
+  const leftWords = nameWords(left);
+  const rightWords = nameWords(right);
+  if (leftWords.length < 2 || rightWords.length < 2) return false;
 
   const leftSurname = leftWords[leftWords.length - 1];
   const rightSurname = rightWords[rightWords.length - 1];
 
-  if (leftSurname.length > 2 && leftSurname === rightSurname) {
-    return true;
-  }
+  if (leftSurname === rightSurname) return Math.min(leftWords[0].length, rightWords[0].length) >= 5 &&
+    editDistance(leftWords[0], rightWords[0]) === 1;
+  if (leftWords[0] !== rightWords[0]) return false;
 
   // Фамилии часто расходятся на букву-две: «Vazquez»/«Vasquez»,
   // «Sadykhov»/«Sadkyhov». Чем короче фамилия, тем легче случайно склеить
@@ -127,6 +133,7 @@ function buildMonthWindows(months) {
 function parseMethod(competition) {
   for (const detail of competition.details || []) {
     const text = detail.type?.text || "";
+    if (/attempt/i.test(text)) continue;
     if (/decision/i.test(text)) return "Решение судей";
     if (/submission/i.test(text)) return "Сабмишен";
     if (/kotko|\bko\b|tko/i.test(text)) return "KO/TKO";
@@ -201,15 +208,19 @@ async function collectEspnFights(months, request = fetch) {
           continue;
         }
 
-        // Ничьи и несостоявшиеся бои флага winner не имеют — исход по ним
-        // не определить, поэтому пропускаем, а не угадываем.
-        if (competitors[0].won === competitors[1].won) {
+        const date = new Date(competition.date || event.date);
+        const [first, second] = competitors;
+        if (!Number.isFinite(date.getTime()) || first.won === second.won ||
+            (first.espnId && first.espnId === second.espnId) ||
+            !normalizeName(first.name) || !normalizeName(second.name) ||
+            normalizeName(first.name) === normalizeName(second.name) ||
+            classifyWinnerlessResult(competition.status)) {
           continue;
         }
 
         fights.push({
           eventName: event.name || "UFC",
-          date: new Date(competition.date || event.date),
+          date,
           round: competition.status?.period || null,
           time: competition.status?.displayClock || null,
           weightClass: competition.type?.abbreviation || null,
@@ -223,104 +234,142 @@ async function collectEspnFights(months, request = fetch) {
   return { fights, participants };
 }
 
-async function main() {
-  const apply = process.argv.includes("--apply");
-  const months = Number(parseArgValue("--months", "12"));
+function dayIndex(date) {
+  return Math.floor(date.getTime() / DAY_MS);
+}
 
-  const fighters = await prisma.fighter.findMany({
-    select: { id: true, slug: true, name: true, espnId: true, recentFights: { select: { id: true, opponentName: true, date: true, result: true, method: true, round: true, time: true } } }
-  });
+function isPending(result) {
+  return ["", "результат уточняется", "result pending"].includes(result.trim().toLowerCase());
+}
 
-  const { fights: espnFights, participants } = await collectEspnFights(months);
-  const match = createHistoryMatcher(fighters, participants);
-
-  const creates = [];
-  const resultFixes = [];
-  const espnIdBackfill = new Map();
-  const nameCollisions = [];
-  const collisionRepairs = [];
-  // ESPN отдаёт один и тот же бой не единожды, иногда с датой, разъезжающейся
-  // на сутки. Карта существующих строк снимается один раз до цикла и о своих же
-  // вставках не знает, поэтому ведём отдельный учёт уже поставленного в очередь.
-  const queued = new Set();
-  let unmatched = 0;
-
-  for (const fight of espnFights) {
-    const matched = fight.competitors.map(match);
-    if (matched[0] && matched[0] === matched[1]) {
-      unmatched += 2;
+// Один бой бывает в двух окнах с разной датой и порядком участников.
+// Выявляем противоречия до первой записи, чтобы порядок выдачи не решал исход.
+function groupFights(fights) {
+  const groups = new Map();
+  const byIds = new Map();
+  for (const fight of fights) {
+    const key = fight.competitors.map((item) => normalizeName(item.name)).sort().join("|");
+    const ids = fight.competitors.every((item) => item.espnId)
+      ? fight.competitors.map((item) => item.espnId).sort().join("|")
+      : null;
+    const day = dayIndex(fight.date);
+    const previous = [day, day - 1, day + 1].map((d) =>
+      groups.get(`${key}|${d}`) || (ids && byIds.get(`${ids}|${d}`))).find(Boolean);
+    if (!previous) {
+      const group = { fight, conflicting: false };
+      groups.set(`${key}|${day}`, group);
+      if (ids) byIds.set(`${ids}|${day}`, group);
       continue;
     }
-    for (const [index, competitor] of fight.competitors.entries()) {
-      const opponent = fight.competitors[index === 0 ? 1 : 0];
-      const fighter = matched[index];
-      if (!fighter) {
-        unmatched += 1;
-        continue;
+    for (const participant of fight.competitors) {
+      const first = previous.fight.competitors.find((item) => normalizeName(item.name) === normalizeName(participant.name));
+      if (!first || first.won !== participant.won || (first.espnId && participant.espnId && first.espnId !== participant.espnId)) {
+        previous.conflicting = true;
       }
-      if (competitor.espnId && !fighter.espnId) {
-        espnIdBackfill.set(fighter.id, competitor.espnId);
-      }
+    }
+  }
+  return groups.values();
+}
 
-      const result = competitor.won ? "Победа" : "Поражение";
-      const existing = fighter.recentFights.find(
-        (row) =>
-          normalizeName(row.opponentName) === normalizeName(opponent.name) &&
-          Math.abs(row.date.getTime() - fight.date.getTime()) <= DAY_MS
-      );
+function planHistorySync(fighters, { fights, participants }) {
+  const match = createHistoryMatcher(fighters, participants);
+  const creates = [];
+  const updates = [];
+  const conflicts = [];
+  const espnIdBackfill = new Map();
+  const nameCollisions = [];
+  let unmatched = 0;
 
-      if (existing) {
-        if (existing.result !== result) {
-          resultFixes.push({ id: existing.id, slug: fighter.slug, from: existing.result, to: result, opponent: opponent.name });
-        }
-        continue;
-      }
+  // На старых турнирах один боец мог выйти несколько раз за вечер.
+  // Соперник, известный лишь по фамилии, должен однозначно находиться и
+  // в нашей истории, и среди всех боёв этого бойца в скорборде.
+  const cards = [];
+  const byFighter = new Map();
+  for (const { fight, conflicting } of groupFights(fights)) {
+    const date = fight.date.toISOString().slice(0, 10);
+    const sides = fight.competitors.map((athlete, index) => ({
+      athlete, fighter: match(athlete), opponent: fight.competitors[1 - index],
+      result: athlete.won ? "Победа" : "Поражение", day: dayIndex(fight.date)
+    }));
+    const mismatch = sides.find(({ athlete, fighter }) => fighter && !matchesName(fighter.name, athlete.name));
+    if (conflicting || mismatch || (sides[0].fighter && sides[0].fighter === sides[1].fighter)) {
+      conflicts.push({
+        date, reason: conflicting ? "conflicting_espn_rows" : "fighter_mismatch",
+        competitors: fight.competitors.map((item) => item.name),
+        slug: mismatch?.fighter.slug, localName: mismatch?.fighter.name
+      });
+      continue;
+    }
 
-      // Имя соперника у нас может быть записано иначе, чем в ESPN. Тогда точного
-      // совпадения не будет, и строка уедет в creates — то есть станет дублем.
-      // Такие случаи считаем отдельно: это мера риска, а не просто статистика.
-      const sameDay = fighter.recentFights.find((row) => Math.abs(row.date.getTime() - fight.date.getTime()) <= DAY_MS);
-      if (sameDay) {
-        // Часто это тот же соперник, записанный короче: у нас «Pulyaev», у ESPN
-        // «Andrey Pulyaev». Если все наши слова входят в имя ESPN (или наоборот),
-        // это один человек, и строку можно чинить, а не пропускать.
-        const subset = looksLikeSamePerson(sameDay.opponentName, opponent.name);
+    const known = sides.filter((side) => side.fighter);
+    unmatched += 2 - known.length;
+    cards.push({ fight, date, sides: known });
+    for (const side of known) {
+      const id = side.fighter.id;
+      if (!byFighter.has(id)) byFighter.set(id, []);
+      byFighter.get(id).push(side);
+    }
+  }
 
+  for (const { fight, date, sides } of cards) {
+    const before = conflicts.length;
+    for (const side of sides) {
+      const { fighter, opponent, result, day } = side;
+      // Полночь даты турнира и фактическое время боя на следующий день
+      // могут различаться более чем на 24 часа.
+      const nearby = fighter.recentFights.filter((row) => Math.abs(dayIndex(row.date) - day) <= PROFILE_DAY_WINDOW);
+      if (!nearby.length) continue;
+      const others = byFighter.get(fighter.id).filter((other) => other !== side && Math.abs(other.day - day) <= PROFILE_DAY_WINDOW);
+      const exact = nearby.filter((row) => normalizeName(row.opponentName) === normalizeName(opponent.name));
+      const candidates = exact.length ? exact : nearby.filter((row) => matchesName(row.opponentName, opponent.name, true));
+      const existing = candidates[0];
+      // Например, четвертьфинал уже в истории, а полуфинал в тот же день
+      // только пришёл. Считаем его новым, если остальные строки уже точно
+      // объясняются другими участниками этого турнира.
+      if (!existing && nearby.every((row) => others.some((other) =>
+        normalizeName(row.opponentName) === normalizeName(other.opponent.name)))) continue;
+      const ambiguous = candidates.length > 1 || (existing && !exact.length &&
+        others.some((other) => matchesName(existing.opponentName, other.opponent.name, true)));
+
+      if (!exact.length) {
         nameCollisions.push({
-          slug: fighter.slug,
-          espnOpponent: opponent.name,
-          ourOpponent: sameDay.opponentName,
-          date: fight.date.toISOString().slice(0, 10),
-          sameFighter: subset,
-          rowId: sameDay.id,
-          currentResult: sameDay.result,
-          espnResult: result
+          slug: fighter.slug, date, espnOpponent: opponent.name, ourOpponents: nearby.map((row) => row.opponentName),
+          sameFighter: !!existing && !ambiguous,
+          possibleTypo: !existing && nearby.some((row) => looksLikeSamePerson(row.opponentName, opponent.name))
         });
+      }
+      if (!existing || ambiguous) {
+        conflicts.push({ slug: fighter.slug, date, opponent: opponent.name, reason: "opponent_mismatch",
+          candidates: nearby.map((row) => row.opponentName) });
+        continue;
+      }
+      if (existing.result !== result && !isPending(existing.result)) {
+        conflicts.push({ reason: "known_result", slug: fighter.slug, date, id: existing.id, opponent: opponent.name,
+          localOpponent: existing.opponentName, from: existing.result, to: result });
+        continue;
+      }
+      side.existing = existing;
+      side.expand = !exact.length && opponent.name.length > existing.opponentName.length;
+    }
 
-        // Имя берём у ESPN как каноническое: оно и полнее («Pulyaev» ->
-        // «Andrey Pulyaev»), и чистит мусор вроде «stopped Luke Fernandez»,
-        // где в поле имени осел глагол из протокола.
-        if (subset && (sameDay.result !== result || sameDay.opponentName !== opponent.name)) {
-          collisionRepairs.push({
-            id: sameDay.id,
-            result,
-            opponentName: opponent.name,
-            opponentNameRu: transliterateName(opponent.name)
-          });
+    // Не создаём вторую победу или второе поражение у соперника, когда
+    // хотя бы одна сторона этого же боя требует проверки.
+    if (conflicts.length !== before) continue;
+    for (const { athlete, fighter, opponent, result, existing, expand } of sides) {
+      if (athlete.espnId && !fighter.espnId) espnIdBackfill.set(fighter.id, athlete.espnId);
+      if (existing) {
+        const data = {};
+        if (expand) {
+          data.opponentName = opponent.name;
+          data.opponentNameRu = transliterateName(opponent.name);
         }
-
+        if (isPending(existing.result)) data.result = result;
+        if (Object.keys(data).length) {
+          const { id, updatedAt, result: originalResult } = existing;
+          updates.push({ where: { id, fighterId: fighter.id, updatedAt, result: originalResult }, data });
+        }
         continue;
       }
-
-      // Ключ огрубляем до суток и берём обе соседние даты: если тот же бой
-      // приедет со сдвигом на день, он попадёт в уже занятый ключ.
-      const dayIndex = Math.floor(fight.date.getTime() / DAY_MS);
-      const opponentKey = normalizeName(opponent.name);
-      const keys = [dayIndex - 1, dayIndex, dayIndex + 1].map((day) => `${fighter.id}|${opponentKey}|${day}`);
-      if (keys.some((key) => queued.has(key))) {
-        continue;
-      }
-      queued.add(`${fighter.id}|${opponentKey}|${dayIndex}`);
 
       creates.push({
         fighterId: fighter.id,
@@ -338,64 +387,49 @@ async function main() {
       });
     }
   }
+  return { creates, updates, conflicts, espnIdBackfill, nameCollisions, unmatched };
+}
 
+async function syncHistory(db, months, apply, request = fetch) {
+  const fighters = await db.fighter.findMany({
+    select: { id: true, slug: true, name: true, espnId: true, recentFights: {
+      select: { id: true, opponentName: true, date: true, result: true, updatedAt: true }
+    } }
+  });
+  const source = await collectEspnFights(months, request);
+  const { creates, updates, conflicts, espnIdBackfill, nameCollisions, unmatched } = planHistorySync(fighters, source);
+  const resultsRevealed = updates.filter((item) => item.data.result).length;
   const summary = {
     mode: apply ? "apply" : "dry-run",
     monthsScanned: months,
-    espnFights: espnFights.length,
+    espnFights: source.fights.length,
     unmatchedParticipants: unmatched,
     newRows: creates.length,
-    skippedNameCollisions: nameCollisions.length,
+    skippedNameCollisions: nameCollisions.filter((item) => !item.sameFighter).length,
     collisionsSameFighter: nameCollisions.filter((item) => item.sameFighter).length,
-    collisionsRepaired: collisionRepairs.length,
-    resultsCorrected: resultFixes.length,
-    // Раскрыть скрытое «уточняется» — безобидно. Перевернуть уже определённый
-    // исход — заявка на то, что наши данные неверны, и её надо смотреть глазами.
-    resultsRevealed: resultFixes.filter((fix) => fix.from === "Результат уточняется").length,
-    // «Победа»→«Поражение» — подпись прежнего бага, где всем ставилась победа.
-    // Обратное направление подозрительнее: скорее ошибка сопоставления бойцов.
-    flippedWinToLoss: resultFixes.filter((fix) => fix.from === "Победа" && fix.to === "Поражение").length,
-    flippedLossToWin: resultFixes.filter((fix) => fix.from === "Поражение" && fix.to === "Победа").length,
+    collisionsRepaired: updates.filter((item) => item.data.opponentName).length,
+    resultsCorrected: resultsRevealed,
+    resultsRevealed,
+    resultConflicts: conflicts.filter((item) => item.reason === "known_result").length,
+    conflicts,
     espnIdBackfill: espnIdBackfill.size
   };
 
-  if (!apply) {
-    console.log(
-      JSON.stringify(
-        {
-          ...summary,
-          sampleFlips: resultFixes.filter((fix) => fix.from !== "Результат уточняется").slice(0, 10),
-          sampleCollisions: nameCollisions.filter((item) => !item.sameFighter).slice(0, 20),
-          sampleNew: creates.slice(0, 3)
-        },
-        null,
-        1
-      )
-    );
-    return;
-  }
+  if (!apply) return { ...summary, sampleCollisions: nameCollisions.slice(0, 20), sampleNew: creates.slice(0, 3) };
 
-  // Сначала закрепляем ID. Если за время сбора данных профиль уже привязал
-  // другой синк, не перезаписываем его ID и не вносим сомнительную историю.
+  // Уникальное поле espnId в корне WhereUniqueInput не принимает null.
   for (const [fighterId, espnId] of espnIdBackfill) {
-    // Уникальное поле espnId в корне WhereUniqueInput не принимает null.
-    await prisma.fighter.update({ where: { id: fighterId, AND: { espnId: null } }, data: { espnId } });
+    await db.fighter.update({ where: { id: fighterId, AND: { espnId: null } }, data: { espnId } });
   }
+  // Если во время синка исход уже исправлен, update с проверкой исходного
+  // состояния остановит запись до добавления обратной строки.
+  for (const update of updates) await db.fighterRecentFight.update(update);
+  for (const { slug, ...data } of creates) await db.fighterRecentFight.create({ data });
+  return summary;
+}
 
-  for (const fix of resultFixes) {
-    await prisma.fighterRecentFight.update({ where: { id: fix.id }, data: { result: fix.to } });
-  }
-
-  for (const repair of collisionRepairs) {
-    const { id, ...data } = repair;
-    await prisma.fighterRecentFight.update({ where: { id }, data });
-  }
-
-  for (const row of creates) {
-    const { slug, ...data } = row;
-    await prisma.fighterRecentFight.create({ data });
-  }
-
+async function main() {
+  const summary = await syncHistory(prisma, Number(parseArgValue("--months", "12")), process.argv.includes("--apply"));
   console.log(JSON.stringify(summary, null, 1));
 }
 
@@ -410,4 +444,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { normalizeName, looksLikeSamePerson, buildMonthWindows, parseMethod, createHistoryMatcher, collectEspnFights };
+module.exports = { normalizeName, looksLikeSamePerson, buildMonthWindows, parseMethod, createHistoryMatcher, collectEspnFights, syncHistory };

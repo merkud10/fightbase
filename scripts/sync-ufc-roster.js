@@ -3,6 +3,7 @@
 const { PrismaClient } = require("@prisma/client");
 const { canAdvanceRecord, normalizeRecord } = require("./fighter-record");
 const { fighterNameKey, findFighterByNameKey } = require("./fighter-name-matching");
+const { inferResultFromNotes } = require("./ufc-fight-notes");
 const { persistImageLocally } = require("./local-image-store");
 
 const {
@@ -15,6 +16,7 @@ const {
   parseArgs,
   parseMetricNumber,
   parseTextDate,
+  sameRecentFight,
   saveRecentFights,
   slugify,
   stripTags,
@@ -270,11 +272,12 @@ function isPlaceholderRecentFightValue(value) {
 }
 
 function isValidRecentFight(fight) {
-  if (!fight) {
+  if (!fight || !(fight.date instanceof Date) || !(fight.date <= new Date())) {
     return false;
   }
 
-  if (isPlaceholderRecentFightValue(fight.opponentName) || isPlaceholderRecentFightValue(fight.result)) {
+  if (isPlaceholderRecentFightValue(fight.opponentName) || isPlaceholderRecentFightValue(fight.result) ||
+      /\b(?:TBA|TBD|unknown)\b/i.test(fight.opponentName)) {
     return false;
   }
 
@@ -285,75 +288,39 @@ function isValidRecentFight(fight) {
   return true;
 }
 
-function inferResultFromNotes(notes) {
-  const text = String(notes || "").toLowerCase();
-
-  if (!text) {
-    return "";
-  }
-
-  // В Q&A UFC отменённая победа всё ещё начинается со слова «won».
-  if (/\bno[- ]contest\b/i.test(text)) {
-    return "Несостоявшийся бой";
-  }
-
-  // «was stopped by» и «was submitted by» описывают поражение, но содержат
-  // те же глаголы, что и победа, — без этой отсечки они попадают в первую ветку.
-  const passiveLoss = /\bwas (?:stopped|submitted|knocked out|defeated)\b/i.test(text);
-
-  if (!passiveLoss && /won|stopped|submitted|scored/i.test(text)) {
-    return "Победа";
-  }
-
-  if (passiveLoss || /disqualified|lost|was defeated/i.test(text)) {
-    return "Поражение";
-  }
-
-  return "";
-}
-
-function getRecentFightSourceRank(fight) {
-  if (String(fight.notes || "").trim()) {
-    return 3;
-  }
-
-  if (String(fight.method || "").trim()) {
-    return 2;
-  }
-
-  return 1;
-}
-
-function choosePreferredFightResult(left, right) {
-  const leftFromNotes = inferResultFromNotes(left.notes);
-  const rightFromNotes = inferResultFromNotes(right.notes);
-
-  if (leftFromNotes && !rightFromNotes) {
-    return leftFromNotes;
-  }
-
-  if (rightFromNotes && !leftFromNotes) {
-    return rightFromNotes;
-  }
-
-  if (leftFromNotes && rightFromNotes) {
-    return getRecentFightSourceRank(right) >= getRecentFightSourceRank(left) ? rightFromNotes : leftFromNotes;
-  }
-
-  if (!left.result) return right.result;
-  if (!right.result) return left.result;
-  if (left.result === right.result) return left.result;
-
-  return getRecentFightSourceRank(right) >= getRecentFightSourceRank(left) ? right.result : left.result;
+// На карточке только одна плашка Win. Сторону и её исход определяем
+// исключительно по классу блока фотографии и ссылке внутри этого блока.
+function parseCardCorners(html) {
+  const links = [...html.matchAll(/<a\b[^>]*\bhref=["'](?:https?:\/\/[^/"']+)?\/athlete\/([^"'?#/]+)[^"']*["'][^>]*>([^<]+)<\/a>/gi)];
+  const labels = new Map(links.map(([, slug, name]) => [slug, stripTags(name)]));
+  const images = html.split(/(?=<div\b[^>]*\bclass=["'][^"']*\bc-card-event--athlete-results__image\b)/i).slice(1);
+  if (images.length !== 2) return [];
+  const corners = images.map((image) => {
+    const block = image.split(/c-card-event--athlete-results__(?:headline|info)\b/i)[0];
+    const slug = block.match(/\bhref=["'](?:https?:\/\/[^/"']+)?\/athlete\/([^"'?#/]+)/i)?.[1];
+    const label = labels.get(slug);
+    if (!slug || !label) return null;
+    const classes = block.match(/^<div\b[^>]*\bclass=["']([^"']*)["']/i)?.[1] || "";
+    const results = classes.toLowerCase().split(/\s+/).filter((value) => /^(?:win|loss|draw|nc)$/.test(value));
+    if (results.length > 1) return null;
+    // У некоторых фото alt содержит подпись Getty Images, а не имя.
+    const alt = stripTags(block.match(/<img\b[^>]*\balt="([^"]+)"/i)?.[1] || "");
+    const name = /^[\p{L}\p{M} .’'-]{2,65}$/u.test(alt) && normalizeFightPersonKey(alt).includes(normalizeFightPersonKey(label)) ? alt : label;
+    return { slug, name, outcome: results[0] };
+  });
+  if (!corners[0] || !corners[1] || corners[0].slug === corners[1].slug) return [];
+  const [a, b] = corners.map((corner) => corner.outcome);
+  if (a && b && { win: "loss", loss: "win", draw: "draw", nc: "nc" }[a] !== b) return [];
+  return corners;
 }
 
 function mergeParsedRecentFight(base, incoming) {
   return {
     opponentName: incoming.opponentName.length > base.opponentName.length ? incoming.opponentName : base.opponentName,
     eventName: incoming.eventName.length > base.eventName.length ? incoming.eventName : base.eventName,
-    result: choosePreferredFightResult(base, incoming),
+    result: base.result,
     method: String(incoming.method || "").trim() || base.method || null,
-    date: incoming.date && (!base.date || new Date(incoming.date).getTime() >= new Date(base.date).getTime()) ? incoming.date : base.date,
+    date: base.date,
     round: incoming.round || base.round || null,
     time: incoming.time || base.time || null,
     weightClass: incoming.weightClass || base.weightClass || null,
@@ -505,7 +472,7 @@ async function enrichProfileWithDeepSeek(profile) {
 
 function parseUfcRecentFights(html, athleteSlug, athleteName, weightClass) {
   const prettifyEventName = (value) =>
-    titleCase(value.replace(/-/g, " "))
+    titleCase(value.replace(/^ufcr?-(\d+)-0$/i, "ufc-$1").replace(/-/g, " "))
       .replace(/\bUfc\b/g, "UFC")
       .replace(/\bEspn\b/g, "ESPN")
       .trim();
@@ -518,62 +485,29 @@ function parseUfcRecentFights(html, athleteSlug, athleteName, weightClass) {
 
     for (const card of cards) {
       const cardHtml = card[1];
-      const fighterLinks = [...cardHtml.matchAll(/https:\/\/www\.ufc\.com\/athlete\/([^"]+)/gi)].map((match) => match[1]);
-      const fighterNames = [...cardHtml.matchAll(/<a href="https:\/\/www\.ufc\.com\/athlete\/[^"]+">([^<]+)<\/a>/gi)].map((match) => stripTags(match[1]));
-      const fighterImageNames = [...cardHtml.matchAll(/<img[^>]+alt="([^"]+)"/gi)].map((match) => stripTags(match[1]));
       const resultRows = [...cardHtml.matchAll(/c-card-event--athlete-results__result-label">([^<]+)<\/div>\s*<div class="c-card-event--athlete-results__result-text">([^<]+)<\/div>/gi)];
       const dateText = pick(cardHtml, /c-card-event--athlete-results__date">([^<]+)<\/div>/i);
       const eventUrl = (cardHtml.match(/href="(https:\/\/www\.ufc\.com\/event\/[^"#?]+)(?:#[^"]*)?"/i) || [])[1] || "";
       const eventSlug = eventUrl.split("/event/")[1] || "";
       const eventName = prettifyEventName(eventSlug) || "UFC";
-      // Исход каждого бойца лежит в классе его же блока с фотографией
-      // (…__red-image win / …__blue-image loss), рядом со ссылкой на атлета.
-      // Отдельная плашка «Win» на карточке одна и всегда принадлежит
-      // победителю, поэтому исход проигравшего по ней не восстанавливается.
-      const outcomeBySlug = new Map(
-        [...cardHtml.matchAll(/results__image[^"]*?\b(win|loss|draw|nc)"[\s\S]{0,400}?\/athlete\/([^"?#]+)/gi)].map(
-          (match) => [match[2], match[1].toLowerCase()]
-        )
-      );
-
-      if (!dateText || fighterLinks.length < 2 || fighterNames.length < 2) {
-        continue;
-      }
-
-      const ourIndexByImage = fighterImageNames.findIndex((value) => value.toLowerCase() === athleteName.toLowerCase());
-      const ourIndex = ourIndexByImage !== -1 ? ourIndexByImage : fighterLinks.findIndex((value) => value === athleteSlug);
-      if (ourIndex === -1) {
-        continue;
-      }
-      const opponentIndex = ourIndex === 0 ? 1 : 0;
-      const opponentName = normalizeOpponentName(
-        fighterImageNames[opponentIndex] ||
-        fighterNames[opponentIndex] ||
-        fighterImageNames.find((value, index) => index !== ourIndex && value) ||
-        fighterNames.find((value, index) => index !== ourIndex && value) ||
-        "Соперник не указан"
-      );
-      const outcome = outcomeBySlug.get(athleteSlug) || "";
-      const mappedResult =
-        outcome === "win"
-          ? "Победа"
-          : outcome === "loss"
-            ? "Поражение"
-            : outcome === "draw"
-              ? "Ничья"
-              : outcome === "nc"
-                ? "Несостоявшийся бой"
-                : "Результат уточняется";
+      const corners = parseCardCorners(cardHtml);
+      const ourIndex = corners.findIndex((corner) => corner.slug === athleteSlug);
+      if (ourIndex === -1 || !dateText) continue;
+      const opponentName = normalizeOpponentName(corners[1 - ourIndex].name);
+      const mappedResult = {
+        win: "Победа", loss: "Поражение", draw: "Ничья", nc: "Несостоявшийся бой"
+      }[corners[ourIndex].outcome];
+      if (!mappedResult) continue;
 
       const resultMap = new Map(resultRows.map((match) => [stripTags(match[1]).toLowerCase(), stripTags(match[2])]));
       const parsedFight = {
         opponentName,
         eventName,
         result: mappedResult,
-        method: resultMap.get("method") || null,
+        method: resultMap.get("method") || (resultMap.get("methode") === "Übermittlung" ? "Submission" : resultMap.get("methode")) || null,
         date: parseTextDate(dateText),
-        round: resultMap.get("round") ? Number(resultMap.get("round")) : null,
-        time: resultMap.get("time") || null,
+        round: Number(resultMap.get("round") || resultMap.get("runden")) || null,
+        time: resultMap.get("time") || resultMap.get("zeit") || null,
         weightClass,
         notes: null
       };
@@ -587,18 +521,18 @@ function parseUfcRecentFights(html, athleteSlug, athleteName, weightClass) {
   const qnaMatch = html.match(/field--name-qna-ufc[\s\S]*?field__item">([\s\S]*?)<\/div>/i);
   const qnaRaw = qnaMatch?.[1] || "";
   const fights = [...parsedCardFights];
-  if (!qnaRaw) {
-    return fights;
-  }
-  const paragraphs = [...qnaRaw.matchAll(/<p>([\s\S]*?)<\/p>/gi)].map((match) => match[1]);
+  // У Нунес и Залала в одном <p> до девяти боёв через <br><br>.
+  // Каждая запись должна иметь собственную пару «турнир + дата».
+  const blocks = [...qnaRaw.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)]
+    .flatMap(([, paragraph]) => paragraph.split(/(?=<strong\b)/i));
 
-  for (const paragraph of paragraphs) {
-    const eventName = stripTags((paragraph.match(/<strong>([\s\S]*?)<\/strong>/i) || [])[1] || "");
-    const dateText = ((paragraph.match(/\((\d{1,2}\/\d{1,2}\/\d{2})\)/) || [])[1] || "").trim();
-    const body = stripTags(paragraph.replace(/<strong>[\s\S]*?<\/strong>/i, "").replace(/\(\d{1,2}\/\d{1,2}\/\d{2}\)/, ""));
-    if (!eventName || !dateText || !body) {
-      continue;
-    }
+  for (const block of blocks) {
+    const header = block.match(/^<strong\b[^>]*>([\s\S]*?)<\/strong>/i);
+    if (!header) continue;
+    const eventName = stripTags(header[1]);
+    const description = stripTags(block.slice(header[0].length)).match(/^\((\d{1,2}\/\d{1,2}\/\d{2})\)\s*(.+)$/);
+    if (!eventName || !description) continue;
+    const [, dateText, body] = description;
     const parsedDate = parseTextDate(
       dateText.replace(/(\d{1,2})\/(\d{1,2})\/(\d{2})/, (_, m, d, y) => {
         const year = Number(y) > 50 ? `19${y}` : `20${y}`;
@@ -607,10 +541,11 @@ function parseUfcRecentFights(html, athleteSlug, athleteName, weightClass) {
       })
     );
 
-    const result = inferResultFromNotes(body) || "Результат уточняется";
+    const result = inferResultFromNotes(body, athleteName);
+    if (!result) continue;
 
     const opponentPattern =
-      /(?:over|against|submitted|stopped|by|to)\s+([A-Z][A-Za-z.'\-]+(?:\s+[A-Z][A-Za-z.'\-]+){0,3})(?=\s+(?:via|at|in|to)\b|\.|$)/i;
+      /\b(?:over|against|submitted|stopped|knocked out|defeated|drew with|by|to)\s+([\p{Lu}][\p{L}.'’\-]*(?:\s+(?:[\p{Lu}][\p{L}.'’\-]*|da|de|dos|van|von)){0,4})(?=\s+(?:via|at|in|to|by)\b|[.,]|$)/u;
     const opponentMatch = body.split(/,?\s+(?:later\s+)?(?:was\s+)?overturned\b/i)[0].match(opponentPattern);
     const opponentName = normalizeOpponentName(opponentMatch?.[1] || "Соперник не указан");
 
@@ -624,7 +559,8 @@ function parseUfcRecentFights(html, athleteSlug, athleteName, weightClass) {
       body.match(/stopped [^.]+ via ([^.]+?)(?: at|\.|$)/i) ||
       body.match(/was disqualified/i);
     const decisionRoundMatch = body.match(/(three|five)\s+round/i);
-    let derivedRound = roundMatch ? Number(roundMatch[1]) : null;
+    const ordinal = body.match(/\b(first|second|third|fourth|fifth) round\b/i)?.[1]?.toLowerCase();
+    let derivedRound = roundMatch ? Number(roundMatch[1]) : ["first", "second", "third", "fourth", "fifth"].indexOf(ordinal) + 1 || null;
     let derivedTime = timeMatch?.[1] || null;
 
     if (!derivedRound && /decision/i.test(methodMatch?.[1] || methodMatch?.[0] || "")) {
@@ -656,30 +592,19 @@ function parseUfcRecentFights(html, athleteSlug, athleteName, weightClass) {
     }
   }
 
-  const deduped = new Map();
-  const normalizeKey = (value) =>
-    String(value || "")
-      .toLowerCase()
-      .replace(/[^a-zа-я0-9]+/gi, " ")
-      .trim();
+  const deduped = [];
   for (const fight of fights) {
-    const dateKey = fight.date ? new Date(fight.date).getUTCFullYear() : "no-date";
-    const opponentKey = normalizeKey(fight.opponentName).split(" ").slice(-1)[0] || normalizeKey(fight.opponentName);
-    // eventName в ключ не входит: карточный парсер берёт его из слага события
-    // («UFC Fight Night December 17 2022»), Q&A-парсер — из <strong>
-    // («UFC Fight Night»). Один бой давал два разных ключа и две строки.
-    const key = `${dateKey}:${opponentKey}`;
-    const existing = deduped.get(key);
-    deduped.set(key, existing ? mergeParsedRecentFight(existing, fight) : fight);
+    const index = deduped.findIndex((entry) => sameRecentFight(entry, fight));
+    if (index < 0) {
+      deduped.push(fight);
+    } else if (deduped[index].result === fight.result) {
+      deduped[index] = mergeParsedRecentFight(deduped[index], fight);
+    } else if (fight.result === "Несостоявшийся бой") {
+      // Пересмотр в Q&A может появиться раньше обновления карточки.
+      deduped[index] = fight;
+    }
   }
-
-  return [...deduped.values()]
-    .filter((fight) => isValidRecentFight(fight))
-    .sort((left, right) => {
-    const leftTime = left.date ? new Date(left.date).getTime() : 0;
-    const rightTime = right.date ? new Date(right.date).getTime() : 0;
-    return rightTime - leftTime;
-    });
+  return deduped.sort((a, b) => b.date - a.date);
 }
 
 async function main() {

@@ -18,27 +18,6 @@ function cleanMethod(value) {
     .trim();
 }
 
-function detectResultFromNotes(value) {
-  const note = String(value || "").trim();
-  if (!note) {
-    return null;
-  }
-
-  if (/\b(won|submitted|stopped)\b/i.test(note) && !/\bwas submitted\b/i.test(note) && !/\bwas stopped\b/i.test(note)) {
-    return "Победа";
-  }
-
-  if (/\b(lost|was submitted|was stopped|was knocked out)\b/i.test(note)) {
-    return "Поражение";
-  }
-
-  if (/\bno contest\b/i.test(note)) {
-    return "Несостоявшийся бой";
-  }
-
-  return null;
-}
-
 function normalizeFightPersonKey(value) {
   return String(value || "")
     .toLowerCase()
@@ -192,24 +171,6 @@ function choosePreferredFight(left, right) {
   return score(right) > score(left) ? right : left;
 }
 
-function buildSurnameMap(fighters) {
-  const map = new Map();
-
-  for (const fighter of fighters) {
-    const surname = String(fighter.name || "").split(/\s+/).filter(Boolean).at(-1);
-    if (!surname) {
-      continue;
-    }
-
-    const key = normalizeFightPersonKey(surname);
-    const items = map.get(key) || [];
-    items.push(fighter);
-    map.set(key, items);
-  }
-
-  return map;
-}
-
 function buildEventDateKey(eventName, date) {
   const dateKey = date ? new Date(date).toISOString().slice(0, 10) : "no-date";
   return `${normalizeFightPersonKey(eventName)}:${dateKey}`;
@@ -259,7 +220,9 @@ function buildFightPairIndex(fights) {
 
       for (const fighterKey of fighterKeys) {
         for (const opponentKey of opponentKeys) {
-          index.set(`${eventKey}:${fighterKey}:${opponentKey}`, entry.opponent);
+          const key = `${eventKey}:${fighterKey}:${opponentKey}`;
+          if (!index.has(key)) index.set(key, entry.opponent);
+          else if (index.get(key)?.id !== entry.opponent.id) index.set(key, null);
         }
       }
     }
@@ -334,7 +297,7 @@ function resolveOpponentByReciprocalEntry(fight, nextOpponentName, eventGroups, 
   return matches[0];
 }
 
-function resolveOpponentName(fight, nextOpponentName, surnameMap, eventGroups, fighterIndex, fightPairIndex) {
+function resolveOpponentName(fight, nextOpponentName, eventGroups, fighterIndex, fightPairIndex) {
   const key = normalizeFightPersonKey(nextOpponentName);
   if (!key || key.includes(" ")) {
     return null;
@@ -345,17 +308,9 @@ function resolveOpponentName(fight, nextOpponentName, surnameMap, eventGroups, f
     return pairMatch;
   }
 
-  const reciprocalMatch = resolveOpponentByReciprocalEntry(fight, nextOpponentName, eventGroups, fighterIndex);
-  if (reciprocalMatch) {
-    return reciprocalMatch;
-  }
-
-  const matches = surnameMap.get(key) || [];
-  if (matches.length !== 1) {
-    return null;
-  }
-
-  return matches[0];
+  // Каталог неполон. Единственный Teixeira в нём может быть Таллисоном,
+  // хотя старый поединок проходил против Гловера.
+  return resolveOpponentByReciprocalEntry(fight, nextOpponentName, eventGroups, fighterIndex);
 }
 
 async function main() {
@@ -425,7 +380,6 @@ async function main() {
     })
   ]);
 
-  const surnameMap = buildSurnameMap(fighters);
   const fighterIndex = buildFightPersonIndex(fighters);
   const fightPairIndex = buildFightPairIndex(scheduledFights);
   const eventGroups = new Map();
@@ -451,13 +405,13 @@ async function main() {
     let nextOpponentNameRu = String(fight.opponentNameRu || "").trim();
     const nextMethod = normalizeMethod(fight.method);
     const nextNotes = typeof fight.notes === "string" ? fight.notes.replace(/\s+/g, " ").trim() : fight.notes;
-    const nextResult = detectResultFromNotes(nextNotes) || fight.result;
+    // У заметки может быть другой субъект или устаревший результат до апелляции.
+    // Нормализация имён и метода не должна менять исход.
     const exactOpponentRu = ufcNameDictionary.fullNames?.[nextOpponentName];
 
     const resolvedOpponent = resolveOpponentName(
       fight,
       nextOpponentName,
-      surnameMap,
       eventGroups,
       fighterIndex,
       fightPairIndex
@@ -480,8 +434,7 @@ async function main() {
       nextOpponentName !== fight.opponentName ||
       nextOpponentNameRu !== (fight.opponentNameRu || "") ||
       nextMethod !== (fight.method || "") ||
-      nextNotes !== fight.notes ||
-      nextResult !== fight.result
+      nextNotes !== fight.notes
     ) {
       await prisma.fighterRecentFight.update({
         where: { id: fight.id },
@@ -489,8 +442,7 @@ async function main() {
           opponentName: nextOpponentName,
           opponentNameRu: nextOpponentNameRu || null,
           method: nextMethod || null,
-          notes: nextNotes || null,
-          result: nextResult
+          notes: nextNotes || null
         }
       });
       updated += 1;
@@ -503,6 +455,7 @@ async function main() {
     const existingFight = dedupeMap.get(dedupeKey);
 
     if (existingFight) {
+      if (existingFight.result !== fight.result) continue;
       const preferred = choosePreferredFight(existingFight, {
         ...fight,
         opponentName: nextOpponentName,

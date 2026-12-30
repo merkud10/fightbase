@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 const { PrismaClient } = require("@prisma/client");
+const { inferResultFromNotes } = require("./ufc-fight-notes");
 
 const prisma = new PrismaClient();
 
@@ -25,26 +26,6 @@ function normalize(value) {
 
 function tokens(value) {
   return normalize(value).split(/\s+/).filter(Boolean);
-}
-
-function detectResult(note) {
-  const value = String(note || "").trim();
-  if (!value) return null;
-  if (
-    /\b(won|submitted|stopped|knocked out)\b/i.test(value) &&
-    !/\bwas submitted\b/i.test(value) &&
-    !/\bwas stopped\b/i.test(value) &&
-    !/\bwas knocked out\b/i.test(value)
-  ) {
-    return "Победа";
-  }
-  if (/\b(lost|was submitted|was stopped|was knocked out)\b/i.test(value)) {
-    return "Поражение";
-  }
-  if (/\bno contest\b/i.test(value)) {
-    return "Несостоявшийся бой";
-  }
-  return null;
 }
 
 async function main() {
@@ -74,7 +55,7 @@ async function main() {
   });
 
   const resultMismatches = fights.filter((fight) => {
-    const detected = detectResult(fight.notes);
+    const detected = inferResultFromNotes(fight.notes, fight.fighter.name);
     return detected && detected !== fight.result;
   });
 

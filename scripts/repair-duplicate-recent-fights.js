@@ -73,6 +73,10 @@ async function main() {
       if (group.rows.length < 2) {
         continue;
       }
+      // Полнота описания не доказывает исход. Разногласия проверяются
+      // по протоколу отдельно, иначе удаление могло закрепить ложную победу.
+      const known = new Set(group.rows.map((row) => row.result).filter((value) => value !== "Результат уточняется"));
+      if (known.size > 1) continue;
 
       const ordered = [...group.rows].sort((left, right) => {
         const diff = richness(right) - richness(left);

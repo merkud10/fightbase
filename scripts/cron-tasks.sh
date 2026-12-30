@@ -360,6 +360,12 @@ case "${TASK}" in
       exit 1
     }
     log "sync-fight-history: ${output}"
+    # Сравниваем встречные строки за все годы, в том числе старые UFC 1–37.
+    history_check=$(cd /opt/fightbase && node scripts/repair-ufc-fabricated-wins.js 2>&1) || {
+      log "fight-history audit FAILED: ${history_check}"
+      exit 1
+    }
+    log "fight-history audit: ${history_check}"
     new_rows="$(extract_json_number "${output}" "newRows")"
     fixed="$(extract_json_number "${output}" "resultsCorrected")"
     if [ "${new_rows:-0}" != "0" ] || [ "${fixed:-0}" != "0" ]; then

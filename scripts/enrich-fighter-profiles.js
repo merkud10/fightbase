@@ -4,6 +4,7 @@ const https = require("https");
 
 const { PrismaClient } = require("@prisma/client");
 const { persistImageLocally } = require("./local-image-store");
+const { saveRecentFights } = require("./fighter-import-utils");
 
 const prisma = new PrismaClient();
 const fighterConfigs = [
@@ -172,19 +173,19 @@ const monthMap = {
   december: 11,
   janvier: 0,
   fevrier: 1,
-  "fГ©vrier": 1,
+  "février": 1,
   mars: 2,
   avril: 3,
   mai: 4,
   juin: 5,
   juillet: 6,
   aout: 7,
-  "aoГ»t": 7,
+  "août": 7,
   septembre: 8,
   octobre: 9,
   novembre: 10,
   decembre: 11,
-  "dГ©cembre": 11
+  "décembre": 11
 };
 
 const directMethodMap = {
@@ -296,22 +297,18 @@ async function fetchFighterSourceData(config) {
   };
 }
 
-function extractRecentFightRows(html) {
-  const headerCandidates = ["<th scope=\"col\">Opponent", "<th scope=\"col\">Adversaire", "<th scope=\"col\">Event", "<th scope=\"col\">Г‰vГ©nement"];
-  const headerIndex = headerCandidates.map((candidate) => html.indexOf(candidate)).find((index) => index !== -1) ?? -1;
-
-  if (headerIndex === -1) {
-    return [];
-  }
-
-  const tableStart = html.lastIndexOf("<table", headerIndex);
-  const tableEnd = html.indexOf("</table>", headerIndex);
-  if (tableStart === -1 || tableEnd === -1) {
-    return [];
-  }
-
-  const tableHtml = html.slice(tableStart, tableEnd);
-  const rows = [...tableHtml.matchAll(/<tr[\s\S]*?>([\s\S]*?)<\/tr>/g)].map((match) => match[1]);
+function extractRecentFightRows(html, weightClass, now = new Date()) {
+  // У спортсмена могут быть такие же таблицы по боксу и кикбоксингу.
+  // В секции MMA пропускаем сводку и ищем таблицу боёв по набору столбцов.
+  const heading = /<h[23]\b[^>]*>\s*(?:<span[^>]*>)?(?:Professional )?Mixed martial arts record\b/i.exec(html);
+  if (!heading) return [];
+  const section = html.slice(heading.index + heading[0].length).split(/<h[23]\b/i)[0];
+  const table = [...section.matchAll(/<table\b[^>]*>([\s\S]*?)<\/table>/gi)].find(([, body]) => {
+    const headers = [...body.matchAll(/<th\b[^>]*>([\s\S]*?)<\/th>/gi)].map((match) => stripTags(match[1]));
+    return headers.slice(1, 6).join("|") === "Record|Opponent|Method|Event|Date";
+  });
+  if (!table) return [];
+  const rows = [...table[1].matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)].map((match) => match[1]);
   const fights = [];
 
   for (const row of rows.slice(1)) {
@@ -320,15 +317,20 @@ function extractRecentFightRows(html) {
       continue;
     }
 
+    const result = translateResult(cells[0]);
+    const date = parseWikiDate(cells[5]);
+    if (!result || !date || date > now || !cells[4] || !cells[2] || /\b(?:TBA|TBD)\b/i.test(cells[2])) continue;
     fights.push({
-      result: cells[0],
+      result,
       opponentName: cells[2],
-      method: cells[3],
+      opponentNameRu: translateOpponentName(cells[2]),
+      method: translateMethod(cells[3]),
       eventName: cells[4],
-      date: cells[5],
-      round: cells[6] || null,
+      date,
+      round: Number.parseInt(cells[6], 10) || null,
       time: cells[7] || null,
-      notes: cells[9] || null
+      weightClass,
+      notes: translateNotes(cells[9], { result })
     });
   }
 
@@ -343,21 +345,13 @@ function parseWikiDate(value) {
     .replace(/\s+/g, " ")
     .trim();
 
-  const match = normalized.match(/(\d{1,2})\s+([^\s]+)\s+(\d{4})/);
-  if (!match) {
-    const parsed = new Date(normalized);
-    return Number.isNaN(parsed.getTime()) ? null : parsed;
-  }
-
-  const day = Number(match[1]);
-  const month = monthMap[match[2]];
-  const year = Number(match[3]);
-
-  if (month == null || Number.isNaN(day) || Number.isNaN(year)) {
-    return null;
-  }
-
-  return new Date(Date.UTC(year, month, day, 21, 0, 0));
+  const match = normalized.match(/^(\d{1,2}) (\p{L}+) (\d{4})$/u) || normalized.match(/^(\p{L}+) (\d{1,2}) (\d{4})$/u);
+  if (!match) return null;
+  const monthFirst = Number.isNaN(Number(match[1]));
+  const day = Number(match[monthFirst ? 2 : 1]);
+  const month = monthMap[match[monthFirst ? 1 : 2]];
+  const date = new Date(Date.UTC(Number(match[3]), month, day, 12));
+  return date.getUTCMonth() === month ? date : null;
 }
 
 function translateResult(result) {
@@ -367,19 +361,19 @@ function translateResult(result) {
     return "Победа";
   }
 
-  if (normalized === "loss" || normalized === "dГ©faite" || normalized === "defaite") {
+  if (normalized === "loss" || normalized === "défaite" || normalized === "defaite") {
     return "Поражение";
   }
 
-  if (normalized === "draw" || normalized === "Г©galitГ©" || normalized === "egalite") {
+  if (normalized === "draw" || normalized === "égalité" || normalized === "egalite") {
     return "Ничья";
   }
 
-  if (normalized === "nc" || normalized.includes("no contest") || normalized.includes("sans dГ©cision") || normalized.includes("sans decision")) {
+  if (["nc", "no contest", "sans décision", "sans decision"].includes(normalized)) {
     return "Несостоявшийся бой";
   }
 
-  return stripTags(result);
+  return null;
 }
 
 function translateOpponentName(name) {
@@ -572,7 +566,7 @@ async function enrichFighter(config) {
     key: config.slug,
     sourceUrl: sourceData.photoUrl ?? fighter.photoUrl
   }).catch(() => sourceData.photoUrl ?? fighter.photoUrl);
-  const recentFights = extractRecentFightRows(sourceData.html);
+  const recentFights = extractRecentFightRows(sourceData.html, fighter.weightClass);
 
   await prisma.fighter.update({
     where: { id: fighter.id },
@@ -584,34 +578,7 @@ async function enrichFighter(config) {
     }
   });
 
-  await prisma.fighterRecentFight.deleteMany({
-    where: { fighterId: fighter.id }
-  });
-
-  for (const fight of recentFights) {
-    const parsedDate = parseWikiDate(fight.date);
-    if (!parsedDate) {
-      continue;
-    }
-
-    const result = translateResult(fight.result);
-
-    await prisma.fighterRecentFight.create({
-      data: {
-        fighterId: fighter.id,
-        opponentName: stripTags(fight.opponentName),
-        opponentNameRu: translateOpponentName(fight.opponentName),
-        eventName: stripTags(fight.eventName),
-        result,
-        method: translateMethod(fight.method),
-        date: parsedDate,
-        round: fight.round ? Number.parseInt(fight.round, 10) || null : null,
-        time: fight.time ? stripTags(fight.time) : null,
-        weightClass: fighter.weightClass,
-        notes: translateNotes(fight.notes, { result })
-      }
-    });
-  }
+  await saveRecentFights(prisma, fighter.id, recentFights);
 
   console.log(`Enriched fighter: ${fighter.name} -> ${config.nameRu}`);
 }
@@ -626,11 +593,13 @@ async function main() {
   }
 }
 
-main()
-  .catch((error) => {
-    console.error(error.message || error);
-    process.exit(1);
-  })
-  .finally(async () => {
-    await prisma.$disconnect();
-  });
+module.exports = { extractRecentFightRows };
+
+if (require.main === module) {
+  main()
+    .catch((error) => {
+      console.error(error.message || error);
+      process.exitCode = 1;
+    })
+    .finally(() => prisma.$disconnect());
+}

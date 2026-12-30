@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { normalizeName, looksLikeSamePerson, buildMonthWindows, parseMethod, createHistoryMatcher, collectEspnFights } =
+const { normalizeName, looksLikeSamePerson, buildMonthWindows, parseMethod, createHistoryMatcher, collectEspnFights, syncHistory } =
   require("../scripts/sync-fight-history-from-espn.js");
 
 const bruno = { name: "Bruno Silva", espnId: "3895544" };
@@ -180,4 +180,159 @@ test("метод распознаётся из формулировок ESPN", (
 test("без details метод остаётся неизвестным, а не выдумывается", () => {
   assert.equal(parseMethod({}), null);
   assert.equal(parseMethod({ details: [{ type: { text: "Fight Over" } }] }), null);
+});
+
+test("попытка сабмишена не подменяет способ завершения боя", () => {
+  const attempt = { type: { text: "Submission Attempt" } };
+  assert.equal(parseMethod({ details: [attempt] }), null);
+  assert.equal(parseMethod({ details: [attempt, { type: { text: "Unofficial Winner Kotko" } }] }), "KO/TKO");
+});
+
+const owner = { id: "local", slug: "alex-test", name: "Alex Test", espnId: "101" };
+const rival = { id: "rival", slug: "john-smith", name: "John Smith", espnId: "202" };
+const pending = "Результат уточняется";
+const row = (result: string, opponentName = rival.name) => ({
+  id: opponentName, opponentName, result, date: new Date("2025-01-11"), updatedAt: new Date("2025-01-13")
+});
+
+function bout(win = true, opponent = rival.name, opponentId = rival.espnId) {
+  return {
+    date: "2025-01-12T03:00:00Z",
+    status: { type: { completed: true } },
+    competitors: [
+      { id: owner.espnId, athlete: { displayName: owner.name }, winner: win },
+      { id: opponentId, athlete: { displayName: opponent }, winner: !win }
+    ]
+  };
+}
+
+async function runSync(recentFights: ReturnType<typeof row>[], competitions: unknown[], apply = true, name = owner.name) {
+  const updates: unknown[] = [];
+  const creates: Array<{ fighterId: string; result: string; opponentName: string }> = [];
+  const db = {
+    fighter: { findMany: async () => [{ ...owner, name, recentFights }, { ...rival, recentFights: [] }] },
+    fighterRecentFight: {
+      update: async (change: unknown) => updates.push(change),
+      create: async ({ data }: { data: typeof creates[number] }) => creates.push(data)
+    }
+  };
+  const report = await syncHistory(db, 1, apply, async () => ({
+    ok: true, json: async () => ({ events: [{ name: "UFC", competitions }] })
+  }));
+  return { report, updates, creates };
+}
+
+test("полночь по Москве и американский вечер турнира не дают две строки при разнице в две даты UTC", async () => {
+  const saved = { ...row("Поражение"), date: new Date("2025-01-10T21:00:00Z") };
+  const { creates, updates, report } = await runSync([saved], [bout(true)]);
+  assert.equal(report.resultConflicts, 1);
+  assert.deepEqual(creates, []);
+  assert.deepEqual(updates, []);
+});
+
+test("известный исход защищён в обоих направлениях, в том числе у сокращённого соперника и при сдвиге даты", async () => {
+  for (const opponent of [rival.name, "Smith"]) {
+    for (const current of ["Поражение", "Ничья", "Несостоявшийся бой", "Победа"]) {
+      const { report, updates, creates } = await runSync([row(current, opponent)], [bout(current !== "Победа")]);
+      assert.deepEqual(updates, []);
+      assert.deepEqual(creates, []);
+      assert.equal(report.resultConflicts, 1);
+      assert.equal(report.conflicts[0].from, current);
+      assert.equal(report.conflicts[0].to, current === "Победа" ? "Поражение" : "Победа");
+      assert.equal(report.resultsCorrected, 0);
+    }
+  }
+});
+
+test("уточняемый результат заполняется с проверкой исходного состояния, второй боец получает обратный исход", async () => {
+  const original = row(pending);
+  const { updates, report, creates } = await runSync([original], [bout(false)]);
+  assert.deepEqual(updates, [{
+    where: { id: original.id, updatedAt: original.updatedAt, fighterId: owner.id, result: pending },
+    data: { result: "Поражение" }
+  }]);
+  assert.equal(report.resultsCorrected, 1);
+  assert.deepEqual(creates.map((item) => [item.fighterId, item.result]), [[rival.id, "Победа"]]);
+});
+
+test("раскрытие фамилии при известном результате не перезаписывает результат", async () => {
+  const { updates } = await runSync([row("Победа", "Smith")], [bout()]);
+  assert.equal(updates.length, 1);
+  const { data } = updates[0] as { data: Record<string, unknown> };
+  assert.equal(data.opponentName, rival.name);
+  assert.equal("result" in data, false);
+});
+
+test("чужой ESPN ID у владельца или похожая фамилия соперника не дают записать победу", async () => {
+  for (const [name, opponent, reason] of [
+    ["Mike Test", rival.name, "fighter_mismatch"],
+    [owner.name, "Mark Smith", "opponent_mismatch"],
+    [owner.name, "John Smyth", "opponent_mismatch"]
+  ]) {
+    const { report, updates, creates } = await runSync([row(pending, opponent)], [bout()], true, name);
+    assert.deepEqual(updates, []);
+    assert.deepEqual(creates, []);
+    assert.equal(report.conflicts[0].reason, reason);
+  }
+});
+
+test("на турнире с несколькими боями сверяется пара, сокращённая фамилия двух соперников не даёт совпадения", async () => {
+  const competitions = [bout(), bout(false, "Mark Smith", "303")];
+  const ambiguous = await runSync([row(pending, "Smith")], competitions);
+  assert.deepEqual(ambiguous.updates, []);
+  assert.deepEqual(ambiguous.creates, []);
+  const two = await runSync([row(pending, "Mark Smith"), row(pending)], competitions);
+  assert.deepEqual(two.updates.map((item) => {
+    const { where, data } = item as { where: { id: string }; data: { result: string } };
+    return [where.id, data.result];
+  }), [[rival.name, "Победа"], ["Mark Smith", "Поражение"]]);
+  const fresh = await runSync([], competitions);
+  assert.deepEqual(fresh.creates.filter((item) => item.fighterId === owner.id).map((item) => item.opponentName),
+    [rival.name, "Mark Smith"]);
+});
+
+test("перестановка участников и дубль ESPN на следующий день не меняют исход, противоречивый дубль блокирует запись", async () => {
+  const reversed = bout();
+  reversed.competitors.reverse();
+  reversed.date = "2025-01-11T00:00:00Z";
+  const fresh = await runSync([], [reversed, bout()]);
+  assert.deepEqual(fresh.creates.map((item) => [item.fighterId, item.result]), [[rival.id, "Поражение"], [owner.id, "Победа"]]);
+  for (const competitions of [[reversed, bout(false)], [bout(false), reversed], [reversed, bout(true, "Johnny Smith")]]) {
+    const { creates, updates, report } = await runSync([], competitions);
+    assert.deepEqual(creates, []);
+    assert.deepEqual(updates, []);
+    assert.equal(report.conflicts[0].reason, "conflicting_espn_rows");
+  }
+});
+
+test("при частичной истории за день добавляется только недостающий бой этого владельца", async () => {
+  const { creates, updates, report } = await runSync([row("Победа")], [bout(), bout(false, "Mark Smith", "303")]);
+  assert.deepEqual(updates, []);
+  assert.deepEqual(report.conflicts, []);
+  assert.deepEqual(creates.filter((item) => item.fighterId === owner.id).map((item) => [item.opponentName, item.result]),
+    [["Mark Smith", "Поражение"]]);
+});
+
+test("невалидные пары и неоднозначный исход не порождают победу", async () => {
+  const pairs = [true, false].map((flag) => {
+    const fight = bout();
+    fight.competitors[1].winner = fight.competitors[0].winner = flag;
+    return fight;
+  });
+  const { creates, report } = await runSync([], [
+    ...pairs, bout(true, rival.name, owner.espnId), bout(true, owner.name), { ...bout(), date: "bad" },
+    { ...bout(), status: { type: { completed: true }, result: { name: "no-contest" } } }
+  ]);
+  assert.equal(report.espnFights, 0);
+  assert.deepEqual(creates, []);
+});
+
+test("dry-run сообщает о конфликтах и предстоящих исправлениях без изменений", async () => {
+  const { creates, updates, report } = await runSync([row(pending)], [bout()], false);
+  assert.deepEqual(creates, []);
+  assert.deepEqual(updates, []);
+  assert.equal(report.resultsRevealed, 1);
+  assert.equal(report.newRows, 1);
+  const conflict = await runSync([row("Поражение")], [bout()], false);
+  assert.equal(conflict.report.resultConflicts, 1);
 });

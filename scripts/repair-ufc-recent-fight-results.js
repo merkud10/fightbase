@@ -4,32 +4,10 @@ const { PrismaClient } = require("@prisma/client");
 
 const prisma = new PrismaClient();
 
-function detectResult(note) {
-  const value = String(note || "").trim();
-  if (!value) return null;
-
-  if (
-    /\b(won|submitted|stopped|scored|knocked out)\b/i.test(value) &&
-    !/\bwas submitted\b/i.test(value) &&
-    !/\bwas stopped\b/i.test(value) &&
-    !/\bwas knocked out\b/i.test(value) &&
-    !/\bwas defeated\b/i.test(value)
-  ) {
-    return "Победа";
-  }
-
-  if (/\b(lost|was defeated|was submitted|was stopped|was knocked out)\b/i.test(value)) {
-    return "Поражение";
-  }
-
-  if (/\bno contest\b/i.test(value)) {
-    return "Несостоявшийся бой";
-  }
-
-  return null;
-}
+const { inferResultFromNotes } = require("./ufc-fight-notes");
 
 async function main() {
+  const apply = process.argv.includes("--apply");
   const fights = await prisma.fighterRecentFight.findMany({
     where: {
       fighter: {
@@ -43,6 +21,7 @@ async function main() {
     },
     select: {
       id: true,
+      updatedAt: true,
       result: true,
       notes: true,
       opponentName: true,
@@ -57,21 +36,30 @@ async function main() {
 
   let checked = 0;
   let updated = 0;
+  let conflicts = 0;
+  let pending = 0;
   const samples = [];
 
   for (const fight of fights) {
     checked += 1;
-    const detected = detectResult(fight.notes);
+    const detected = inferResultFromNotes(fight.notes, fight.fighter.name);
     if (!detected || detected === fight.result) {
       continue;
     }
 
-    await prisma.fighterRecentFight.update({
-      where: { id: fight.id },
-      data: { result: detected }
-    });
-
-    updated += 1;
+    // Заметка сама по себе не опровергает протокол или пересмотр исхода.
+    if (fight.result === "Результат уточняется") {
+      pending += 1;
+      if (apply) {
+        const change = await prisma.fighterRecentFight.updateMany({
+          where: { id: fight.id, result: fight.result, updatedAt: fight.updatedAt },
+          data: { result: detected }
+        });
+        updated += change.count;
+      }
+    } else {
+      conflicts += 1;
+    }
     if (samples.length < 50) {
       samples.push({
         fighterSlug: fight.fighter.slug,
@@ -87,6 +75,9 @@ async function main() {
     JSON.stringify(
       {
         checked,
+        mode: apply ? "apply" : "dry-run",
+        pending,
+        conflicts,
         updated,
         samples
       },
