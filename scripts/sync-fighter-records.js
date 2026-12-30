@@ -7,7 +7,7 @@ const { PrismaClient } = require("@prisma/client");
 const { ATHLETE_URL, fetchJson, REQUEST_DELAY_MS, sleep } = require("./espn-enrich");
 const { extractEspnAthleteProfile } = require("./espn-roster-utils");
 const { buildRecordEvidence } = require("./fighter-record-history");
-const { normalizeRecord, canAdvanceRecord, hasRecord, sameEspnAthlete, recordSourceId, isOverturnedRecord } = require("./fighter-record");
+const { normalizeRecord, canAdvanceRecord, hasRecord, sameEspnAthlete, recordSourceId, isOverturnedRecord, isRejectedCareerRecord } = require("./fighter-record");
 const { isNamedCompetitor } = require("./espn-roster-utils");
 const { syncBioRecord } = require("./bio-record");
 
@@ -65,6 +65,7 @@ function planRecord(fighter, evidence, profile) {
   const record = normalizeRecord(profile.record);
   if (!hasRecord(record)) return { reason: "empty" };
   if (isOverturnedRecord(profile, evidence.latest)) return { reason: "overturned" };
+  if (isRejectedCareerRecord(fighter, record, evidence.latest)) return { reason: "rejected" };
   if (belowMinimum(record, evidence.confirmed)) return { reason: "contradiction" };
   if (normalizeRecord(fighter.record) === record) return { reason: "equal" };
   if (!canAdvanceRecord(fighter.record, record)) return { reason: "review" };

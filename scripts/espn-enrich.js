@@ -5,7 +5,7 @@
 
 const { normalizeCountry } = require("./fighter-import-utils");
 const { extractEspnAthleteProfile } = require("./espn-roster-utils");
-const { canAdvanceRecord, hasRecord, normalizeRecord, sameEspnAthlete, isOverturnedRecord } = require("./fighter-record");
+const { canAdvanceRecord, hasRecord, normalizeRecord, sameEspnAthlete, isOverturnedRecord, isRejectedCareerRecord } = require("./fighter-record");
 const imageStore = require("./local-image-store");
 
 const ATHLETE_URL = "https://site.web.api.espn.com/apis/common/v3/sports/mma/athletes";
@@ -15,7 +15,10 @@ const REQUEST_DELAY_MS = 200;
 // отличить заполнение пробелов от обновления рекорда и от холостого прогона.
 const ESPN_FIGHTER_SELECT = {
   id: true, slug: true, name: true, espnId: true, photoUrl: true,
-  recentFights: { select: { date: true }, orderBy: { date: "desc" }, take: 1 },
+  recentFights: {
+    select: { date: true, opponentName: true, eventName: true, result: true },
+    orderBy: { date: "desc" }
+  },
   record: true, age: true, heightCm: true, reachCm: true,
   winsByKnockout: true, winsBySubmission: true, team: true, style: true,
   weightClass: true, country: true, updatedAt: true
@@ -98,15 +101,16 @@ async function enrichFighter(prisma, fighter, espnId, dryRun) {
   }
 
   const data = { espnId: profile.espnId };
-  const overturned = isOverturnedRecord(profile, fighter.recentFights?.[0]?.date);
-  if (matched && !overturned && canAdvanceRecord(fighter.record, profile.record)) {
+  const rejected = isOverturnedRecord(profile, fighter.recentFights?.[0]?.date)
+    || isRejectedCareerRecord(fighter, profile.record);
+  if (matched && !rejected && canAdvanceRecord(fighter.record, profile.record)) {
     data.record = normalizeRecord(profile.record);
   }
   if (profile.age) data.age = profile.age;
   if (profile.heightCm) data.heightCm = profile.heightCm;
   if (profile.reachCm) data.reachCm = profile.reachCm;
-  if (!overturned && profile.koWins !== null) data.winsByKnockout = profile.koWins;
-  if (!overturned && profile.subWins !== null) data.winsBySubmission = profile.subWins;
+  if (!rejected && profile.koWins !== null) data.winsByKnockout = profile.koWins;
+  if (!rejected && profile.subWins !== null) data.winsBySubmission = profile.subWins;
   if (profile.team?.trim()) data.team = profile.team.trim();
   if (isUsableStyle(profile.style)) data.style = profile.style.trim();
   if (profile.weightClass) data.weightClass = profile.weightClass;

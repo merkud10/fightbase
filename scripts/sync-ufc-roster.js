@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 const { PrismaClient } = require("@prisma/client");
-const { canAdvanceRecord, normalizeRecord } = require("./fighter-record");
+const { canAdvanceRecord, normalizeRecord, isRejectedCareerRecord } = require("./fighter-record");
 const { fighterNameKey, findFighterByNameKey } = require("./fighter-name-matching");
 const { inferResultFromNotes } = require("./ufc-fight-notes");
 const { persistImageLocally } = require("./local-image-store");
@@ -358,7 +358,7 @@ function nextUfcRecord(current, incoming) {
 // Новое значение записываем только если прежний рекорд всё ещё в базе.
 function planUfcRecordUpdate(fighter, incoming) {
   const record = nextUfcRecord(fighter.record, incoming);
-  if (!record) {
+  if (!record || isRejectedCareerRecord(fighter, record)) {
     return { where: { id: fighter.id }, data: {} };
   }
   return { where: { id: fighter.id, record: fighter.record }, data: { record } };
@@ -369,7 +369,8 @@ function parseUfcProfile(html, slug, existing) {
   const nickname = pick(html, /hero-profile__nickname">([\s\S]*?)<\/p>/i).replace(/^"+|"+$/g, "") || null;
   const division = pick(html, /hero-profile__division-title">([\s\S]*?)<\/p>/i).replace(/\s+Division$/i, "");
   const recordLine = pick(html, /hero-profile__division-body">([\s\S]*?)<\/p>/i);
-  const normalizedRecord = nextUfcRecord(existing?.record, recordLine) ?? existing?.record ?? "";
+  const rejected = isRejectedCareerRecord(existing, recordLine);
+  const normalizedRecord = rejected ? existing.record : nextUfcRecord(existing?.record, recordLine) ?? existing?.record ?? "";
   const age = Number.parseInt(pick(html, /field--name-age[\s\S]*?field__item">([\s\S]*?)<\/div>/i), 10) || existing?.age || 0;
   const heightCm = parseInchesToCm(pickBioField(html, "Height")) || existing?.heightCm || 0;
   const reachCm = parseInchesToCm(pickBioField(html, "Reach")) || existing?.reachCm || 0;
@@ -383,9 +384,15 @@ function parseUfcProfile(html, slug, existing) {
   const subWins = pick(html, /hero-profile__stat-numb">(\d+)<\/p>\s*<p class="hero-profile__stat-text">Wins by Submission/i);
   const qnaFacts = pick(html, /field--name-qna-facts[\s\S]*?field__item">([\s\S]*?)<\/div>/i);
   const ufcStats = parseUfcStatBlock(html);
+  if (rejected) {
+    // Эти поля берут и вспомогательные импорты UFC. Prisma пропускает undefined.
+    delete ufcStats.winsByKnockout;
+    delete ufcStats.winsBySubmission;
+    delete ufcStats.winsByDecision;
+  }
 
   let highlights = `${name ? transliterateName(name) : "Боец"} сохраняет заметную позицию в дивизионе UFC.`;
-  if (koWins || subWins) {
+  if (!rejected && (koWins || subWins)) {
     const statParts = [];
     if (koWins) statParts.push(`${koWins} побед нокаутом`);
     if (subWins) statParts.push(`${subWins} побед сабмишеном`);

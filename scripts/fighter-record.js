@@ -1,6 +1,8 @@
 // Абсолютный профессиональный W-L-D. В старом импорте UFC встречается
 // суффикс "(В-П-Н)". Статистика отдельных промоушенов сюда не подходит.
 const { fighterNameKey } = require("./fighter-name-matching");
+const { buildRecordEvidence } = require("./fighter-record-history");
+const reviewed = require("./reviewed-career-records.json");
 
 // Проверенные по турниру, сопернику и карточке UFC варианты имени. У части
 // бойцов есть две публичные карточки, а уникальный espnId хранится на одной.
@@ -48,6 +50,18 @@ function canAdvanceRecord(current, incoming) {
   return after.split("-").every((value, i) => Number(value) >= counters[i]);
 }
 
+// Старая цифра может быть больше проверенной (например, отменённая победа).
+// После нового боя та же цифра снова допустима. Дата проверки включительна, UTC.
+function isRejectedCareerRecord(fighter, incoming, latest) {
+  const entry = reviewed.fighters[fighter?.slug];
+  if (!entry || !entry.rejected || normalizeRecord(fighter.record) !== normalizeRecord(entry.record)) return false;
+  const next = normalizeRecord(incoming);
+  if (!next || !entry.rejected.some(value => normalizeRecord(value) === next)) return false;
+
+  const date = latest === undefined ? buildRecordEvidence(fighter, []).latest : latest;
+  return !(date instanceof Date && date <= new Date() && date.toISOString().slice(0, 10) > reviewed.reviewedThrough);
+}
+
 function sameEspnAthlete(fighter, espnId, profile) {
   if (!espnId || !profile?.espnId || String(espnId) !== String(profile.espnId)) return false;
   if (fighter.espnId && String(fighter.espnId) !== String(espnId)) return false;
@@ -67,4 +81,4 @@ function isOverturnedRecord(profile, latest) {
     && (!latest || new Date(latest).getTime() < Date.UTC(2026, 1, 24));
 }
 
-module.exports = { normalizeRecord, canAdvanceRecord, hasRecord, sameEspnAthlete, recordSourceId, isOverturnedRecord };
+module.exports = { normalizeRecord, canAdvanceRecord, hasRecord, sameEspnAthlete, recordSourceId, isOverturnedRecord, isRejectedCareerRecord };
